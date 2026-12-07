@@ -177,9 +177,10 @@
 
   function handleNoteClick(note: NoteSummary) {
     if (note.locked) {
-      appState.targetNoteForPassword = note;
-      appState.passwordModalMode = 'unlock';
-      appState.passwordModalOpen = true;
+      if (appState.activeTab?.note_id === note.id && appState.isNoteAuthenticated(note.id)) {
+        return;
+      }
+      appState.requestUnlockForNote(note);
     } else {
       appState.openNoteInTab(note.id);
     }
@@ -474,7 +475,7 @@
                 </span>
               {/if}
 
-              {#if note.tags && note.tags.length > 0}
+              {#if note.tags && note.tags.length > 0 && (!note.locked || appState.isNoteAuthenticated(note.id))}
                 {@const tagInfo = appState.tags.find((t) => t.name.toLowerCase() === note.tags[0].toLowerCase())}
                 <span
                   class="px-2 py-0.5 rounded-lg font-medium inline-flex items-center gap-1 text-[10.5px] min-w-0 max-w-[120px]"

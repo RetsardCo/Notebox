@@ -4,14 +4,75 @@ pub mod models;
 
 use commands::notes::AppState;
 use db::{default_vault_path, Database};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::window::Color;
 use tauri::{Emitter, Manager, WindowEvent};
 
 const DEFAULT_CLOSE_TIMEOUT_MS: u64 = 2000;
 const MIN_CLOSE_TIMEOUT_MS: u64 = 100;
 const MAX_CLOSE_TIMEOUT_MS: u64 = 30000;
+const STARTUP_WINDOW_FALLBACK_MS: u64 = 1500;
+const DEFERRED_MAINTENANCE_DELAY_MS: u64 = 200;
+
+#[derive(Debug, Default)]
+pub struct StartupWindowState {
+    shown: AtomicBool,
+}
+
+impl StartupWindowState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Marks the window as shown and returns `true` only on the first call.
+    pub fn mark_shown(&self) -> bool {
+        !self.shown.swap(true, Ordering::SeqCst)
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Deserialize)]
+struct ThemeOnlySession {
+    theme: Option<String>,
+}
+
+/// Maps a persisted theme name to the exact `--bg-window` / `--bg-titlebar` RGBA color
+/// defined in `src/app.css`, eliminating the blank white native window flash.
+pub fn resolve_theme_bg_color(theme: Option<&str>) -> Color {
+    match theme.map(|t| t.trim().to_ascii_lowercase()).as_deref() {
+        Some("warm-paper") => Color(0xed, 0xe5, 0xd8, 0xff),
+        Some("midnight") | Some("dark") => Color(0x0d, 0x12, 0x18, 0xff),
+        Some("forest") => Color(0x0b, 0x15, 0x10, 0xff),
+        Some("ocean") => Color(0xdc, 0xe7, 0xf2, 0xff),
+        Some("sunset") => Color(0x1a, 0x12, 0x15, 0xff),
+        _ => Color(0xfa, 0xf5, 0xfb, 0xff), // lavender / light default
+    }
+}
+
+/// Performs a lightweight, lock-free partial read of `session.json`'s `theme` field
+/// before window reveal so the native WebView2 background matches the user's saved theme.
+pub fn read_saved_theme_bg_color(vault_dir: &Path) -> Color {
+    let candidates = [
+        vault_dir.join(".notebox").join("session.json"),
+        vault_dir.join(".noteflow").join("session.json"),
+    ];
+    for path in candidates {
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(parsed) = serde_json::from_str::<ThemeOnlySession>(&raw) {
+                return resolve_theme_bg_color(parsed.theme.as_deref());
+            }
+            break;
+        }
+    }
+    resolve_theme_bg_color(None)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseRequestAction {
@@ -126,9 +187,22 @@ struct CloseEpochPayload {
 }
 
 mod lifecycle_commands {
-    use super::CloseLifecycleState;
+    use super::{CloseLifecycleState, StartupWindowState};
     use std::sync::Arc;
     use tauri::State;
+
+    #[tauri::command]
+    pub fn show_main_window(
+        window: tauri::WebviewWindow,
+        startup_state: State<'_, Arc<StartupWindowState>>,
+    ) -> Result<bool, String> {
+        if !startup_state.mark_shown() {
+            return Ok(false);
+        }
+        window.show().map_err(|e| e.to_string())?;
+        let _ = window.set_focus();
+        Ok(true)
+    }
 
     #[tauri::command]
     pub fn ack_close_flush(state: State<'_, Arc<CloseLifecycleState>>, epoch: Option<u64>) -> bool {
@@ -153,18 +227,48 @@ mod lifecycle_commands {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let vault_dir = default_vault_path();
-    let database = Database::new(vault_dir).expect("Failed to initialize Notebox database");
+    let startup_bg_color = read_saved_theme_bg_color(&vault_dir);
+    let database = Arc::new(Database::new(vault_dir).expect("Failed to initialize Notebox database"));
+    let maintenance_db = Arc::clone(&database);
     let state = AppState {
-        db: Arc::new(database),
+        db: database,
         unlocked_keys: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
     };
     let close_lifecycle = Arc::new(CloseLifecycleState::new());
     let event_close_lifecycle = Arc::clone(&close_lifecycle);
+    let startup_window_state = Arc::new(StartupWindowState::new());
+    let setup_startup_window_state = Arc::clone(&startup_window_state);
 
     tauri::Builder::default()
         .manage(state)
         .manage(close_lifecycle)
+        .manage(startup_window_state)
         .plugin(tauri_plugin_opener::init())
+        .setup(move |app| {
+            if let Some(main_window) = app.get_webview_window("main") {
+                let _ = main_window.set_background_color(Some(startup_bg_color));
+
+                // Fail-safe reveal timer ensures the window can never stay hidden if JS fails.
+                let fallback_window = main_window.clone();
+                let fallback_state = Arc::clone(&setup_startup_window_state);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(STARTUP_WINDOW_FALLBACK_MS));
+                    if fallback_state.mark_shown() {
+                        let _ = fallback_window.show();
+                        let _ = fallback_window.set_focus();
+                    }
+                });
+            }
+
+            // Defer non-critical disk maintenance off the pre-window startup path.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(DEFERRED_MAINTENANCE_DELAY_MS));
+                let _ = maintenance_db.purge_old_trash();
+                let _ = maintenance_db.sync_checklist_flags_if_needed();
+            });
+
+            Ok(())
+        })
         .on_window_event(move |window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() != "main" {
@@ -210,6 +314,7 @@ pub fn run() {
             commands::notes::pin_note,
             commands::notes::lock_note,
             commands::notes::unlock_note,
+            commands::notes::relock_note,
             commands::notes::remove_note_lock,
             commands::notes::duplicate_note,
             commands::notes::get_notes,
@@ -235,10 +340,12 @@ pub fn run() {
             commands::images::import_image,
             commands::images::get_image_data,
             // Session & Vault
+            commands::session::bootstrap_app,
             commands::session::get_session,
             commands::session::save_session,
             commands::session::get_vault_path,
-            // Window Close Lifecycle
+            // Window Startup & Close Lifecycle
+            lifecycle_commands::show_main_window,
             lifecycle_commands::ack_close_flush,
             lifecycle_commands::confirm_window_close,
             lifecycle_commands::cancel_window_close,

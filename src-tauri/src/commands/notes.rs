@@ -2,7 +2,7 @@ use crate::commands::crypto;
 use crate::db::Database;
 use crate::models::{NoteDetail, NoteSummary};
 use chrono::Local;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -253,63 +253,91 @@ pub fn read_note_core(
     unlocked_keys: &Mutex<HashMap<String, String>>,
     id: String,
 ) -> Result<NoteDetail, String> {
-    let conn = db.try_lock()?;
+    let (
+        nid,
+        title,
+        folder_id,
+        folder_name,
+        rel_file_path,
+        created_at,
+        updated_at,
+        pinned,
+        locked,
+        is_trash,
+        word_count,
+        char_count,
+        has_checklist,
+        tags,
+    ) = {
+        let conn = db.try_lock()?;
 
-    let mut stmt = conn.prepare(
-        "SELECT n.id, n.title, n.folder_id, f.name, n.file_path, n.created_at, n.updated_at,
-                n.pinned, n.locked, n.is_trash, n.word_count, n.char_count, n.has_checklist
-         FROM notes n
-         LEFT JOIN folders f ON n.folder_id = f.id
-         WHERE n.id = ?1",
-    ).map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(
+            "SELECT n.id, n.title, n.folder_id, f.name, n.file_path, n.created_at, n.updated_at,
+                    n.pinned, n.locked, n.is_trash, n.word_count, n.char_count, n.has_checklist
+             FROM notes n
+             LEFT JOIN folders f ON n.folder_id = f.id
+             WHERE n.id = ?1",
+        ).map_err(|e| e.to_string())?;
 
-    let row = stmt.query_row([&id], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, Option<String>>(2)?,
-            r.get::<_, Option<String>>(3)?,
-            r.get::<_, String>(4)?,
-            r.get::<_, String>(5)?,
-            r.get::<_, String>(6)?,
-            r.get::<_, bool>(7)?,
-            r.get::<_, bool>(8)?,
-            r.get::<_, bool>(9)?,
-            r.get::<_, i64>(10)?,
-            r.get::<_, i64>(11)?,
-            r.get::<_, bool>(12)?,
-        ))
-    }).map_err(|e| format!("Note not found: {}", e))?;
+        let row = stmt.query_row([&id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, bool>(7)?,
+                r.get::<_, bool>(8)?,
+                r.get::<_, bool>(9)?,
+                r.get::<_, i64>(10)?,
+                r.get::<_, i64>(11)?,
+                r.get::<_, bool>(12)?,
+            ))
+        }).map_err(|e| format!("Note not found: {}", e))?;
 
-    let (nid, title, folder_id, folder_name, rel_file_path, created_at, updated_at, pinned, locked, is_trash, word_count, char_count, has_checklist) = row;
+        let mut tag_stmt = conn.prepare(
+            "SELECT t.name FROM tags t
+             JOIN note_tags nt ON t.id = nt.tag_id
+             WHERE nt.note_id = ?1",
+        ).map_err(|e| e.to_string())?;
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
-    let content = if locked {
-        let keys = lock_keys(unlocked_keys)?;
-        if let Some(password) = keys.get(&id) {
-            let encrypted = fs::read_to_string(&full_path)
-                .map_err(|e| format!("Failed to read locked note file: {}", e))?;
-            crypto::decrypt_content(&encrypted, password)?
-        } else {
-            "[LOCKED NOTE] Please enter password to view content.".to_string()
+        let tag_rows = tag_stmt.query_map([&id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        let mut tags = Vec::new();
+        for t in tag_rows {
+            tags.push(t.map_err(|e| e.to_string())?);
         }
-    } else {
-        fs::read_to_string(&full_path)
-            .map_err(|e| format!("Failed to read note file: {}", e))?
+
+        (
+            row.0, row.1, row.2, row.3, row.4, row.5, row.6,
+            row.7, row.8, row.9, row.10, row.11, row.12, tags,
+        )
     };
 
-    // Get tags
-    let mut tag_stmt = conn.prepare(
-        "SELECT t.name FROM tags t
-         JOIN note_tags nt ON t.id = nt.tag_id
-         WHERE nt.note_id = ?1",
-    ).map_err(|e| e.to_string())?;
-
-    let tag_rows = tag_stmt.query_map([&id], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
-    let mut tags = Vec::new();
-    for t in tag_rows {
-        tags.push(t.map_err(|e| e.to_string())?);
-    }
+    let full_path = db.get_vault_path().join(&rel_file_path);
+    let (content, visible_tags) = if locked {
+        let maybe_password = {
+            let keys = lock_keys(unlocked_keys)?;
+            keys.get(&id).cloned()
+        };
+        if let Some(password) = maybe_password {
+            let encrypted = fs::read_to_string(&full_path)
+                .map_err(|e| format!("Failed to read locked note file: {}", e))?;
+            (crypto::decrypt_content(&encrypted, &password)?, tags)
+        } else {
+            (
+                "[LOCKED NOTE] Please enter password to view content.".to_string(),
+                Vec::new(),
+            )
+        }
+    } else {
+        (
+            fs::read_to_string(&full_path)
+                .map_err(|e| format!("Failed to read note file: {}", e))?,
+            tags,
+        )
+    };
 
     Ok(NoteDetail {
         id: nid,
@@ -326,13 +354,17 @@ pub fn read_note_core(
         has_checklist,
         word_count: word_count as usize,
         char_count: char_count as usize,
-        tags,
+        tags: visible_tags,
     })
 }
 
 #[tauri::command]
-pub fn read_note(state: State<'_, AppState>, id: String) -> Result<NoteDetail, String> {
-    read_note_core(&state.db, &state.unlocked_keys, id)
+pub async fn read_note(state: State<'_, AppState>, id: String) -> Result<NoteDetail, String> {
+    let db = Arc::clone(&state.db);
+    let unlocked_keys = Arc::clone(&state.unlocked_keys);
+    tauri::async_runtime::spawn_blocking(move || read_note_core(&db, &unlocked_keys, id))
+        .await
+        .map_err(|e| format!("Failed to join read_note task: {}", e))?
 }
 
 pub fn save_note_core(
@@ -482,6 +514,9 @@ pub fn delete_note_core(
         if updated == 0 {
             return Err(format!("Note not found: {}", id));
         }
+        // Moving a locked note to Trash must immediately revoke its unlocked session key
+        let mut keys = lock_keys(unlocked_keys)?;
+        keys.remove(&id);
     }
 
     Ok(())
@@ -664,6 +699,12 @@ pub fn unlock_note_core(
     let decrypted = crypto::decrypt_content(&encrypted_content, &password)?;
 
     {
+        let conn = db.try_lock()?;
+        let synced_tags = extract_tags(&decrypted);
+        sync_note_tags(&conn, &id, &synced_tags)?;
+    }
+
+    {
         let mut keys = lock_keys(unlocked_keys)?;
         keys.insert(id.clone(), password);
     }
@@ -676,6 +717,20 @@ pub fn unlock_note_core(
 #[tauri::command]
 pub fn unlock_note(state: State<'_, AppState>, id: String, password: String) -> Result<NoteDetail, String> {
     unlock_note_core(&state.db, &state.unlocked_keys, id, password)
+}
+
+pub fn relock_note_core(
+    unlocked_keys: &Mutex<HashMap<String, String>>,
+    id: String,
+) -> Result<(), String> {
+    let mut keys = lock_keys(unlocked_keys)?;
+    keys.remove(&id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn relock_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    relock_note_core(&state.unlocked_keys, id)
 }
 
 pub fn remove_note_lock_core(
@@ -723,6 +778,7 @@ pub fn remove_note_lock_core(
         "INSERT INTO notes_fts (note_id, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
         (&id, &title, &decrypted, &tag_str),
     ).map_err(|e| e.to_string())?;
+    sync_note_tags(&conn, &id, &tags)?;
 
     let mut keys = lock_keys(unlocked_keys)?;
     keys.remove(&id);
@@ -735,28 +791,45 @@ pub fn remove_note_lock(state: State<'_, AppState>, id: String, password: String
     remove_note_lock_core(&state.db, &state.unlocked_keys, id, password)
 }
 
-#[tauri::command]
-pub fn duplicate_note(state: State<'_, AppState>, id: String) -> Result<NoteSummary, String> {
-    let detail = read_note_core(&state.db, &state.unlocked_keys, id)?;
-    if detail.locked && detail.content.starts_with("[LOCKED NOTE]") {
-        return Err("Cannot duplicate a locked note without unlocking it first".to_string());
+pub fn duplicate_note_core(
+    db: &Database,
+    unlocked_keys: &Mutex<HashMap<String, String>>,
+    id: String,
+) -> Result<NoteSummary, String> {
+    let detail = read_note_core(db, unlocked_keys, id.clone())?;
+    if detail.locked {
+        let keys = lock_keys(unlocked_keys)?;
+        if !keys.contains_key(&id) {
+            return Err("Cannot duplicate a locked note without unlocking it first".to_string());
+        }
     }
     let new_title = format!("{} (Copy)", detail.title);
-    create_note_core(&state.db, detail.folder_id, Some(new_title), Some(detail.content))
+    create_note_core(db, detail.folder_id, Some(new_title), Some(detail.content))
 }
 
-pub fn get_notes_core(
+#[tauri::command]
+pub fn duplicate_note(state: State<'_, AppState>, id: String) -> Result<NoteSummary, String> {
+    duplicate_note_core(&state.db, &state.unlocked_keys, id)
+}
+
+pub fn get_notes_core_with_keys(
     db: &Database,
+    unlocked_keys: Option<&Mutex<HashMap<String, String>>>,
     folder_id: Option<String>,
     tag: Option<String>,
     filter_type: Option<String>,
     sort_by: Option<String>,
 ) -> Result<Vec<NoteSummary>, String> {
+    let unlocked_ids: HashSet<String> = match unlocked_keys {
+        Some(keys) => lock_keys(keys)?.keys().cloned().collect(),
+        None => HashSet::new(),
+    };
     let conn = db.try_lock()?;
 
     let is_trash = filter_type.as_deref() == Some("trash");
     let is_pinned_only = filter_type.as_deref() == Some("pinned");
     let is_checklist_only = filter_type.as_deref() == Some("checklist");
+    let has_tag_filter = tag.as_deref().is_some_and(|t| !t.trim().is_empty());
 
     let mut query = String::from(
         "SELECT n.id, n.title, n.folder_id, f.name, n.file_path, n.created_at, n.updated_at,
@@ -833,31 +906,66 @@ pub fn get_notes_core(
 
     let mut notes = Vec::new();
     for r in rows {
-        let mut note = r.map_err(|e| e.to_string())?;
-        let mut tag_stmt = conn.prepare(
-            "SELECT t.name FROM tags t JOIN note_tags nt ON t.id = nt.tag_id WHERE nt.note_id = ?1",
-        ).map_err(|e| e.to_string())?;
-        let tag_rows = tag_stmt
-            .query_map([&note.id], |tr| tr.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        for tr in tag_rows {
-            note.tags.push(tr.map_err(|e| e.to_string())?);
+        let note = r.map_err(|e| e.to_string())?;
+        if has_tag_filter && note.locked && !unlocked_ids.contains(&note.id) {
+            continue;
         }
         notes.push(note);
+    }
+
+    if !notes.is_empty() {
+        let mut tags_by_note: HashMap<String, Vec<String>> = HashMap::new();
+        let mut tag_stmt = conn
+            .prepare(
+                "SELECT nt.note_id, t.name
+                 FROM note_tags nt
+                 JOIN tags t ON t.id = nt.tag_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let tag_rows = tag_stmt
+            .query_map([], |tr| Ok((tr.get::<_, String>(0)?, tr.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for tr in tag_rows {
+            let (note_id, tag_name) = tr.map_err(|e| e.to_string())?;
+            tags_by_note.entry(note_id).or_default().push(tag_name);
+        }
+        for note in &mut notes {
+            if !note.locked || unlocked_ids.contains(&note.id) {
+                if let Some(note_tags) = tags_by_note.remove(&note.id) {
+                    note.tags = note_tags;
+                }
+            }
+        }
     }
 
     Ok(notes)
 }
 
+pub fn get_notes_core(
+    db: &Database,
+    folder_id: Option<String>,
+    tag: Option<String>,
+    filter_type: Option<String>,
+    sort_by: Option<String>,
+) -> Result<Vec<NoteSummary>, String> {
+    get_notes_core_with_keys(db, None, folder_id, tag, filter_type, sort_by)
+}
+
 #[tauri::command]
-pub fn get_notes(
+pub async fn get_notes(
     state: State<'_, AppState>,
     folder_id: Option<String>,
     tag: Option<String>,
     filter_type: Option<String>,
     sort_by: Option<String>,
 ) -> Result<Vec<NoteSummary>, String> {
-    get_notes_core(&state.db, folder_id, tag, filter_type, sort_by)
+    let db = Arc::clone(&state.db);
+    let unlocked_keys = Arc::clone(&state.unlocked_keys);
+    tauri::async_runtime::spawn_blocking(move || {
+        get_notes_core_with_keys(&db, Some(&unlocked_keys), folder_id, tag, filter_type, sort_by)
+    })
+    .await
+    .map_err(|e| format!("Failed to join get_notes task: {}", e))?
 }
 
 pub fn empty_trash_core(
@@ -907,7 +1015,13 @@ pub fn export_note_core(
     id: String,
     format: String,
 ) -> Result<String, String> {
-    let note = read_note_core(db, unlocked_keys, id)?;
+    let note = read_note_core(db, unlocked_keys, id.clone())?;
+    if note.locked {
+        let keys = lock_keys(unlocked_keys)?;
+        if !keys.contains_key(&id) {
+            return Err("Cannot export a locked note without unlocking it first".to_string());
+        }
+    }
     match format.to_lowercase().as_str() {
         "txt" => {
             // Strip markdown symbols

@@ -39,8 +39,14 @@ pub fn get_folders_core(db: &Database) -> Result<Vec<Folder>, String> {
 
     let mut stmt = conn.prepare(
         "SELECT f.id, f.name, f.parent_id, f.icon, f.sort_order, f.created_at,
-                (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.is_trash = 0) as note_count
+                COALESCE(nc.cnt, 0) as note_count
          FROM folders f
+         LEFT JOIN (
+             SELECT folder_id, COUNT(*) AS cnt
+             FROM notes
+             WHERE is_trash = 0 AND folder_id IS NOT NULL
+             GROUP BY folder_id
+         ) nc ON nc.folder_id = f.id
          ORDER BY f.sort_order ASC, f.name COLLATE NOCASE ASC",
     ).map_err(|e| e.to_string())?;
 

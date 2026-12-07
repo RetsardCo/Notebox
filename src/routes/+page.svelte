@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { appState } from '$lib/stores/appState.svelte';
-  import { isTauri } from '$lib/services/ipc';
+  import { isTauri, windowLifecycleService } from '$lib/services/ipc';
   import TitleBar from '$lib/components/layout/TitleBar.svelte';
   import Sidebar from '$lib/components/layout/Sidebar.svelte';
   import NoteList from '$lib/components/layout/NoteList.svelte';
@@ -25,6 +25,13 @@
       appState.pushToast({
         type: 'info',
         message: 'Open a note before exporting.',
+      });
+      return;
+    }
+    if (appState.isTabLockedAndUnauthenticated(appState.activeTab)) {
+      appState.pushToast({
+        type: 'warning',
+        message: 'Unlock this note before exporting.',
       });
       return;
     }
@@ -286,12 +293,33 @@
   }
 
   onMount(() => {
-    appState.init();
+    let disposed = false;
+    const revealMainWindow = () => {
+      if (!isTauri || disposed) return;
+      const invokeShow = () => {
+        if (disposed) return;
+        void windowLifecycleService.showMainWindow().catch((err) => {
+          console.warn('Failed to show main window:', err);
+        });
+      };
+      void tick().then(() => {
+        if (disposed) return;
+        if (typeof requestAnimationFrame !== 'undefined') {
+          requestAnimationFrame(() => {
+            if (disposed) return;
+            requestAnimationFrame(() => invokeShow());
+          });
+        } else {
+          invokeShow();
+        }
+      });
+    };
+
+    void appState.init().finally(revealMainWindow);
     window.addEventListener('keydown', handleKeydown);
     window.addEventListener('wheel', handleWindowWheel, { passive: false });
     window.addEventListener('beforeunload', handleBeforeUnload);
 
-    let disposed = false;
     let unlistenCloseRequested: (() => void) | null = null;
     let unlistenCloseTimeout: (() => void) | null = null;
 

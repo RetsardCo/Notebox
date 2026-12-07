@@ -128,7 +128,8 @@
   }
 
   async function handleUnlockSubmit() {
-    if (!appState.targetNoteForPassword || isSubmitting) return;
+    const targetId = appState.targetNoteForPassword?.id;
+    if (!targetId || isSubmitting) return;
     if (!password) {
       errorMessage = 'Please enter password.';
       return;
@@ -137,8 +138,10 @@
     isSubmitting = true;
     errorMessage = '';
     try {
-      await appState.unlockNote(appState.targetNoteForPassword.id, password);
-      appState.closePasswordModal();
+      await appState.unlockNote(targetId, password);
+      if (appState.targetNoteForPassword?.id === targetId) {
+        appState.closePasswordModal();
+      }
       resetForm();
     } catch (e) {
       errorMessage = formatPasswordError(e, 'unlock');

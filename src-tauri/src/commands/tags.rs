@@ -1,9 +1,23 @@
 use crate::commands::notes::{extract_preview, extract_tags, AppState};
 use crate::db::Database;
 use crate::models::Tag;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::sync::Mutex;
 use tauri::State;
 use uuid::Uuid;
+
+fn collect_unlocked_ids(
+    unlocked_keys: Option<&Mutex<HashMap<String, String>>>,
+) -> Result<HashSet<String>, String> {
+    let Some(keys) = unlocked_keys else {
+        return Ok(HashSet::new());
+    };
+    let guard = keys
+        .lock()
+        .map_err(|e| format!("Failed to acquire key lock: {}", e))?;
+    Ok(guard.keys().cloned().collect())
+}
 
 fn is_tag_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_' || ch == '-'
@@ -159,38 +173,100 @@ fn rewrite_notes_inline_tag(
     Ok(())
 }
 
-pub fn get_tags_core(db: &Database) -> Result<Vec<Tag>, String> {
+pub fn get_tags_core_with_keys(
+    db: &Database,
+    unlocked_keys: Option<&Mutex<HashMap<String, String>>>,
+) -> Result<Vec<Tag>, String> {
+    let unlocked_ids = collect_unlocked_ids(unlocked_keys)?;
     let conn = db.try_lock()?;
 
-    let mut stmt = conn.prepare(
-        "SELECT t.id, t.name, t.color,
-                (SELECT COUNT(*) FROM note_tags nt
-                 JOIN notes n ON nt.note_id = n.id
-                 WHERE nt.tag_id = t.id AND n.is_trash = 0) as note_count
-         FROM tags t
-         ORDER BY t.name COLLATE NOCASE ASC",
-    ).map_err(|e| e.to_string())?;
-
-    let rows = stmt.query_map([], |r| {
-        Ok(Tag {
-            id: r.get(0)?,
-            name: r.get(1)?,
-            color: r.get(2)?,
-            note_count: r.get::<_, i64>(3)? as usize,
+    let mut tag_stmt = conn
+        .prepare("SELECT id, name, color FROM tags ORDER BY name COLLATE NOCASE ASC")
+        .map_err(|e| e.to_string())?;
+    let tag_rows = tag_stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })
-    }).map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?;
+
+    let mut raw_tags = Vec::new();
+    for r in tag_rows {
+        raw_tags.push(r.map_err(|e| e.to_string())?);
+    }
+
+    let mut link_stmt = conn
+        .prepare(
+            "SELECT nt.tag_id, n.id, n.locked, n.is_trash
+             FROM note_tags nt
+             JOIN notes n ON nt.note_id = n.id",
+        )
+        .map_err(|e| e.to_string())?;
+    let link_rows = link_stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, bool>(2)?,
+                r.get::<_, bool>(3)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut stats_by_tag: HashMap<String, (bool, bool, usize)> = HashMap::new();
+    for row in link_rows {
+        let (tag_id, note_id, locked, is_trash) = row.map_err(|e| e.to_string())?;
+        let entry = stats_by_tag.entry(tag_id).or_insert((false, false, 0));
+        entry.0 = true; // has_any_link
+        let visible_to_session = !locked || unlocked_ids.contains(&note_id);
+        if visible_to_session {
+            entry.1 = true; // has_visible_link
+            if !is_trash {
+                entry.2 += 1; // visible_active_count
+            }
+        }
+    }
 
     let mut tags = Vec::new();
-    for r in rows {
-        tags.push(r.map_err(|e| e.to_string())?);
+    for (id, name, color) in raw_tags {
+        match stats_by_tag.get(&id) {
+            None | Some((false, _, _)) => {
+                // Manually created or zero-note tag: keep visible
+                tags.push(Tag {
+                    id,
+                    name,
+                    color,
+                    note_count: 0,
+                });
+            }
+            Some((true, true, active_count)) => {
+                // Linked to at least one unlocked or authenticated note
+                tags.push(Tag {
+                    id,
+                    name,
+                    color,
+                    note_count: *active_count,
+                });
+            }
+            Some((true, false, _)) => {
+                // Linked exclusively to unauthenticated locked notes: hide metadata
+            }
+        }
     }
 
     Ok(tags)
 }
 
+pub fn get_tags_core(db: &Database) -> Result<Vec<Tag>, String> {
+    get_tags_core_with_keys(db, None)
+}
+
 #[tauri::command]
 pub fn get_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
-    get_tags_core(&state.db)
+    get_tags_core_with_keys(&state.db, Some(&state.unlocked_keys))
 }
 
 pub fn create_tag_core(db: &Database, name: String, color: Option<String>) -> Result<Tag, String> {
@@ -253,12 +329,14 @@ pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> 
     delete_tag_core(&state.db, id)
 }
 
-pub fn update_tag_core(
+pub fn update_tag_core_with_keys(
     db: &Database,
+    unlocked_keys: Option<&Mutex<HashMap<String, String>>>,
     id: String,
     name: Option<String>,
     color: Option<String>,
 ) -> Result<Tag, String> {
+    let unlocked_ids = collect_unlocked_ids(unlocked_keys)?;
     let conn = db.try_lock()?;
 
     let (current_name, current_color): (String, String) = conn
@@ -303,15 +381,23 @@ pub fn update_tag_core(
     )
     .map_err(|e| e.to_string())?;
 
-    let note_count: usize = conn
-        .query_row(
-            "SELECT COUNT(*) FROM note_tags nt
+    let mut count_stmt = conn
+        .prepare(
+            "SELECT n.id, n.locked FROM note_tags nt
              JOIN notes n ON nt.note_id = n.id
              WHERE nt.tag_id = ?1 AND n.is_trash = 0",
-            [&id],
-            |r| r.get::<_, i64>(0).map(|c| c as usize),
         )
         .map_err(|e| e.to_string())?;
+    let count_rows = count_stmt
+        .query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
+        .map_err(|e| e.to_string())?;
+    let mut note_count = 0usize;
+    for row in count_rows {
+        let (note_id, locked) = row.map_err(|e| e.to_string())?;
+        if !locked || unlocked_ids.contains(&note_id) {
+            note_count += 1;
+        }
+    }
 
     Ok(Tag {
         id,
@@ -321,6 +407,15 @@ pub fn update_tag_core(
     })
 }
 
+pub fn update_tag_core(
+    db: &Database,
+    id: String,
+    name: Option<String>,
+    color: Option<String>,
+) -> Result<Tag, String> {
+    update_tag_core_with_keys(db, None, id, name, color)
+}
+
 #[tauri::command]
 pub fn update_tag(
     state: State<'_, AppState>,
@@ -328,5 +423,5 @@ pub fn update_tag(
     name: Option<String>,
     color: Option<String>,
 ) -> Result<Tag, String> {
-    update_tag_core(&state.db, id, name, color)
+    update_tag_core_with_keys(&state.db, Some(&state.unlocked_keys), id, name, color)
 }

@@ -540,7 +540,10 @@ mod tests {
             theme: "lavender".to_string(),
             view_mode: "list".to_string(),
             word_wrap: true,
+            auto_follow_active_tab: true,
             font_size: 15,
+            line_height: 1.3,
+            paragraph_spacing: 0.0,
             startup_view: "all".to_string(),
             confirm_tag_delete: true,
             confirm_permanent_delete: true,
@@ -761,6 +764,583 @@ mod tests {
         assert_eq!(resolve_close_timeout_ms_from(Some("10")), 100);
         assert_eq!(resolve_close_timeout_ms_from(Some("99999")), 30000);
         assert_eq!(resolve_close_timeout_ms_from(Some("350")), 350);
+    }
+
+    #[test]
+    fn test_bootstrap_app_core_returns_complete_state_and_redacts_locked_notes() {
+        use notebox_lib::commands::notes::{create_note_core, delete_note_core, lock_note_core};
+        use notebox_lib::commands::session::{bootstrap_app_core, save_session_core};
+        use notebox_lib::models::TabState;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("Failed to init db");
+        let keys = Mutex::new(HashMap::new());
+
+        let normal = create_note_core(
+            &db,
+            None,
+            Some("Work Plan".to_string()),
+            Some("1. Step one\n2. Step two #work".to_string()),
+        )
+        .expect("create normal note");
+        let secret = create_note_core(
+            &db,
+            None,
+            Some("Top Secret".to_string()),
+            Some("Classified secret payload".to_string()),
+        )
+        .expect("create secret note");
+        lock_note_core(&db, &keys, secret.id.clone(), "VaultPass123!".to_string())
+            .expect("lock note");
+        let trashed = create_note_core(
+            &db,
+            None,
+            Some("Old Note".to_string()),
+            Some("Trashed content".to_string()),
+        )
+        .expect("create trash note");
+        delete_note_core(&db, &keys, trashed.id.clone(), false).expect("soft delete");
+
+        // Case 1: Brand-new session (no session.json) -> initial_note preloads first unlocked note
+        let first_boot = bootstrap_app_core(&db, &keys).expect("bootstrap without session");
+        assert!(first_boot.session.is_none());
+        assert!(first_boot.session_error.is_none());
+        assert!(first_boot.folders.len() >= 3);
+        assert_eq!(first_boot.trash_notes.len(), 1);
+        assert!(first_boot.all_notes.iter().any(|n| n.id == normal.id && n.tags.iter().any(|t| t == "work")));
+        let locked_summary = first_boot.all_notes.iter().find(|n| n.id == secret.id).expect("secret in list");
+        assert!(locked_summary.locked);
+        assert_eq!(locked_summary.preview, "");
+        let initial = first_boot.initial_note.expect("initial_note should preload unlocked note");
+        assert!(!initial.locked);
+
+        // Case 2: Saved session containing a locked tab + unlocked tab -> locked tab redacted, no extra initial_note
+        let session = SessionState {
+            tabs: vec![
+                TabState {
+                    id: "t-secret".to_string(),
+                    note_id: Some(secret.id.clone()),
+                    title: "Top Secret".to_string(),
+                    content: "MUST BE SCRUBBED".to_string(),
+                    is_dirty: true,
+                    cursor_line: 1,
+                    cursor_ch: 1,
+                    scroll_top: 0.0,
+                },
+                TabState {
+                    id: "t-normal".to_string(),
+                    note_id: Some(normal.id.clone()),
+                    title: "Work Plan".to_string(),
+                    content: "1. Step one\n2. Step two #work".to_string(),
+                    is_dirty: false,
+                    cursor_line: 1,
+                    cursor_ch: 1,
+                    scroll_top: 0.0,
+                },
+            ],
+            active_tab_id: Some("t-normal".to_string()),
+            sidebar_width: 240,
+            note_list_width: 300,
+            sidebar_collapsed: false,
+            note_list_collapsed: false,
+            selected_folder_id: None,
+            selected_tag: None,
+            selected_smart_folder: Some("all".to_string()),
+            theme: "forest".to_string(),
+            view_mode: "list".to_string(),
+            word_wrap: true,
+            auto_follow_active_tab: true,
+            font_size: 15,
+            line_height: 1.3,
+            paragraph_spacing: 0.0,
+            startup_view: "all".to_string(),
+            confirm_tag_delete: true,
+            confirm_permanent_delete: true,
+            density: "comfortable".to_string(),
+            zoom_level: Some(100),
+            sort_by: Some("updated".to_string()),
+        };
+        save_session_core(&db, session).expect("save session");
+
+        let restored_boot = bootstrap_app_core(&db, &keys).expect("bootstrap with session");
+        assert!(restored_boot.initial_note.is_none());
+        let restored_session = restored_boot.session.expect("session present");
+        let secret_tab = restored_session.tabs.iter().find(|t| t.id == "t-secret").unwrap();
+        assert_eq!(secret_tab.content, "");
+        assert!(!secret_tab.is_dirty);
+    }
+
+    #[test]
+    fn test_batched_tag_loading_and_grouped_counts_on_many_notes() {
+        use notebox_lib::commands::folders::get_folders_core;
+        use notebox_lib::commands::notes::{create_note_core, get_notes_core};
+        use notebox_lib::commands::tags::get_tags_core;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("Failed to init db");
+        let folders = get_folders_core(&db).expect("folders");
+        let work_folder = folders.iter().find(|f| f.name == "Work").unwrap().id.clone();
+
+        for i in 0..40 {
+            let folder = if i % 2 == 0 { Some(work_folder.clone()) } else { None };
+            let tag_str = if i % 3 == 0 { "#alpha #beta" } else { "#alpha" };
+            create_note_core(
+                &db,
+                folder,
+                Some(format!("Batch Note {}", i)),
+                Some(format!("Body {} {}", i, tag_str)),
+            )
+            .expect("create note");
+        }
+
+        let notes = get_notes_core(&db, None, None, Some("all".to_string()), None).expect("get_notes");
+        assert_eq!(notes.len(), 41); // 40 + Welcome note
+        let alpha_notes = notes.iter().filter(|n| n.tags.iter().any(|t| t == "alpha")).count();
+        let beta_notes = notes.iter().filter(|n| n.tags.iter().any(|t| t == "beta")).count();
+        assert_eq!(alpha_notes, 40);
+        assert_eq!(beta_notes, 14); // 0, 3, 6, ..., 39
+
+        let updated_folders = get_folders_core(&db).expect("updated folders");
+        let work_count = updated_folders.iter().find(|f| f.id == work_folder).unwrap().note_count;
+        assert_eq!(work_count, 20);
+
+        let updated_tags = get_tags_core(&db).expect("updated tags");
+        let alpha_tag_count = updated_tags.iter().find(|t| t.name == "alpha").unwrap().note_count;
+        let beta_tag_count = updated_tags.iter().find(|t| t.name == "beta").unwrap().note_count;
+        assert_eq!(alpha_tag_count, 40);
+        assert_eq!(beta_tag_count, 14);
+    }
+
+    #[test]
+    fn test_deferred_checklist_sync_marker_runs_once() {
+        let dir = tempdir().expect("Failed to create tempdir");
+        let vault = dir.path().to_path_buf();
+        let db = Database::new(vault.clone()).expect("Failed to init db");
+
+        // Freshly seeded vault writes marker so startup never re-scans
+        assert!(db.checklist_sync_marker_path().exists());
+        assert!(!db.sync_checklist_flags_if_needed());
+
+        // Simulate legacy vault without marker and an un-backfilled checklist note
+        fs::remove_file(db.checklist_sync_marker_path()).unwrap();
+        fs::write(vault.join("legacy.md"), "# Legacy\n- [ ] Unsynced task").unwrap();
+        {
+            let conn = db.lock();
+            conn.execute(
+                "INSERT INTO notes (id, title, file_path, has_checklist, is_trash) VALUES ('legacy-1', 'Legacy', 'legacy.md', 0, 0)",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Re-opening Database::new must NOT blockingly scan disk synchronously
+        drop(db);
+        let db2 = Database::new(vault.clone()).expect("Reopen db");
+        let before_flag: i64 = db2
+            .lock()
+            .query_row("SELECT has_checklist FROM notes WHERE id = 'legacy-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(before_flag, 0, "Database::new must not synchronously scan .md files pre-window");
+
+        // Deferred one-time sync runs once, updates DB, and creates marker
+        assert!(db2.sync_checklist_flags_if_needed());
+        let after_flag: i64 = db2
+            .lock()
+            .query_row("SELECT has_checklist FROM notes WHERE id = 'legacy-1'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(after_flag, 1);
+        assert!(db2.checklist_sync_marker_path().exists());
+        assert!(!db2.sync_checklist_flags_if_needed(), "Second call must short-circuit via marker");
+    }
+
+    #[test]
+    fn test_theme_bg_color_resolution_and_startup_window_state() {
+        use notebox_lib::{read_saved_theme_bg_color, resolve_theme_bg_color, StartupWindowState};
+        use tauri::window::Color;
+
+        assert_eq!(resolve_theme_bg_color(Some("warm-paper")), Color(0xed, 0xe5, 0xd8, 0xff));
+        assert_eq!(resolve_theme_bg_color(Some("midnight")), Color(0x0d, 0x12, 0x18, 0xff));
+        assert_eq!(resolve_theme_bg_color(Some("forest")), Color(0x0b, 0x15, 0x10, 0xff));
+        assert_eq!(resolve_theme_bg_color(Some("ocean")), Color(0xdc, 0xe7, 0xf2, 0xff));
+        assert_eq!(resolve_theme_bg_color(Some("lavender")), Color(0xfa, 0xf5, 0xfb, 0xff));
+        assert_eq!(resolve_theme_bg_color(Some("sunset")), Color(0x1a, 0x12, 0x15, 0xff));
+        assert_eq!(resolve_theme_bg_color(None), Color(0xfa, 0xf5, 0xfb, 0xff));
+
+        let dir = tempdir().unwrap();
+        // Missing session.json -> default lavender
+        assert_eq!(read_saved_theme_bg_color(dir.path()), Color(0xfa, 0xf5, 0xfb, 0xff));
+
+        // Valid session.json -> exact saved theme
+        let nb_dir = dir.path().join(".notebox");
+        fs::create_dir_all(&nb_dir).unwrap();
+        fs::write(nb_dir.join("session.json"), r#"{"theme":"forest","tabs":[]}"#).unwrap();
+        assert_eq!(read_saved_theme_bg_color(dir.path()), Color(0x0b, 0x15, 0x10, 0xff));
+
+        // Corrupt session.json -> safe fallback
+        fs::write(nb_dir.join("session.json"), "{broken json").unwrap();
+        assert_eq!(read_saved_theme_bg_color(dir.path()), Color(0xfa, 0xf5, 0xfb, 0xff));
+
+        // StartupWindowState is strictly idempotent
+        let win_state = StartupWindowState::new();
+        assert!(!win_state.is_shown());
+        assert!(win_state.mark_shown());
+        assert!(win_state.is_shown());
+        assert!(!win_state.mark_shown());
+    }
+
+    #[test]
+    fn test_session_typography_defaults_and_roundtrip() {
+        // Legacy session JSON lacking line_height / paragraph_spacing hydrates to calibrated Notepad defaults
+        let legacy_json = r#"{
+            "tabs": [],
+            "active_tab_id": null,
+            "selected_folder_id": null,
+            "selected_tag": null,
+            "selected_smart_folder": "all"
+        }"#;
+        let parsed: SessionState = serde_json::from_str(legacy_json).expect("legacy session parse");
+        assert!((parsed.line_height - 1.3).abs() < 1e-6);
+        assert!((parsed.paragraph_spacing - 0.0).abs() < 1e-6);
+
+        // Custom spacing round-trips cleanly
+        let custom_json = r#"{
+            "tabs": [],
+            "active_tab_id": null,
+            "selected_folder_id": null,
+            "selected_tag": null,
+            "selected_smart_folder": "all",
+            "line_height": 1.45,
+            "paragraph_spacing": 0.35
+        }"#;
+        let custom: SessionState = serde_json::from_str(custom_json).expect("custom session parse");
+        assert!((custom.line_height - 1.45).abs() < 1e-6);
+        assert!((custom.paragraph_spacing - 0.35).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_lists_save_and_reopen_integrity_in_vault() {
+        use notebox_lib::commands::notes::{create_note_core, read_note_core, save_note_core};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().to_path_buf()).unwrap();
+        let keys = Mutex::new(HashMap::new());
+
+        let initial_md = "1. First\n2. Second\n   - Nested A\n   - Nested B\n\n- Bullet 1\n- Bullet 2\n\n- [ ] Check 1\n- [x] Check 2";
+        let created = create_note_core(&db, None, Some("Lists Integrity".to_string()), Some(initial_md.to_string())).unwrap();
+        let read1 = read_note_core(&db, &keys, created.id.clone()).unwrap();
+        assert_eq!(read1.content, initial_md);
+
+        let updated_md = format!("{}\n3. Third", initial_md);
+        save_note_core(&db, &keys, created.id.clone(), updated_md.clone(), Some("Lists Integrity".to_string())).unwrap();
+        let read2 = read_note_core(&db, &keys, created.id).unwrap();
+        assert_eq!(read2.content, updated_md);
+        assert!(read2.has_checklist);
+    }
+
+    #[test]
+    fn test_relock_note_revokes_key_and_blocks_read_save_export_and_soft_delete() {
+        use notebox_lib::commands::notes::{
+            create_note_core, delete_note_core, export_note_core, lock_note_core, read_note_core,
+            relock_note_core, save_note_core, unlock_note_core,
+        };
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().to_path_buf()).unwrap();
+        let keys = Mutex::new(HashMap::new());
+
+        let created = create_note_core(
+            &db,
+            None,
+            Some("Vault Secret".to_string()),
+            Some("Initial secret payload".to_string()),
+        )
+        .unwrap();
+
+        lock_note_core(&db, &keys, created.id.clone(), "AlphaPass123!".to_string()).unwrap();
+
+        // While locked (unauthenticated): read returns placeholder, save & export fail
+        let locked_read = read_note_core(&db, &keys, created.id.clone()).unwrap();
+        assert!(locked_read.content.starts_with("[LOCKED NOTE]"));
+        assert!(save_note_core(&db, &keys, created.id.clone(), "Overwrite".to_string(), None).is_err());
+        assert!(export_note_core(&db, &keys, created.id.clone(), "md".to_string()).is_err());
+
+        // Unlock -> read, save, and export succeed
+        let unlocked = unlock_note_core(&db, &keys, created.id.clone(), "AlphaPass123!".to_string()).unwrap();
+        assert_eq!(unlocked.content, "Initial secret payload");
+        save_note_core(
+            &db,
+            &keys,
+            created.id.clone(),
+            "Updated secret payload".to_string(),
+            Some("Vault Secret".to_string()),
+        )
+        .unwrap();
+        let exported = export_note_core(&db, &keys, created.id.clone(), "md".to_string()).unwrap();
+        assert_eq!(exported, "Updated secret payload");
+
+        // Relock -> revokes key immediately; read returns placeholder, save & export fail
+        relock_note_core(&keys, created.id.clone()).unwrap();
+        assert!(!keys.lock().unwrap().contains_key(&created.id));
+        let relocked_read = read_note_core(&db, &keys, created.id.clone()).unwrap();
+        assert!(relocked_read.content.starts_with("[LOCKED NOTE]"));
+        assert!(save_note_core(&db, &keys, created.id.clone(), "Tamper".to_string(), None).is_err());
+        assert!(export_note_core(&db, &keys, created.id.clone(), "md".to_string()).is_err());
+
+        // On disk the file stays encrypted (no plaintext leak)
+        let on_disk = fs::read_to_string(dir.path().join(&created.file_path)).unwrap();
+        assert!(!on_disk.contains("Updated secret payload"));
+
+        // Unlock again, then soft-delete -> must revoke unlocked key immediately
+        let reunlocked = unlock_note_core(&db, &keys, created.id.clone(), "AlphaPass123!".to_string()).unwrap();
+        assert_eq!(reunlocked.content, "Updated secret payload");
+        assert!(keys.lock().unwrap().contains_key(&created.id));
+
+        delete_note_core(&db, &keys, created.id.clone(), false).unwrap();
+        assert!(
+            !keys.lock().unwrap().contains_key(&created.id),
+            "Soft-deleting a locked note must revoke its unlocked session key"
+        );
+        let trashed_read = read_note_core(&db, &keys, created.id.clone()).unwrap();
+        assert!(trashed_read.content.starts_with("[LOCKED NOTE]"));
+    }
+
+    #[test]
+    fn test_multiple_locked_notes_authenticate_independently_in_backend() {
+        use notebox_lib::commands::notes::{
+            create_note_core, lock_note_core, read_note_core, relock_note_core, unlock_note_core,
+        };
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().to_path_buf()).unwrap();
+        let keys = Mutex::new(HashMap::new());
+
+        let note_a = create_note_core(&db, None, Some("Secret A".to_string()), Some("Payload A".to_string())).unwrap();
+        let note_b = create_note_core(&db, None, Some("Secret B".to_string()), Some("Payload B".to_string())).unwrap();
+
+        lock_note_core(&db, &keys, note_a.id.clone(), "Pass-A-111".to_string()).unwrap();
+        lock_note_core(&db, &keys, note_b.id.clone(), "Pass-B-222".to_string()).unwrap();
+
+        // Wrong password must fail and never insert key
+        assert!(unlock_note_core(&db, &keys, note_a.id.clone(), "Pass-B-222".to_string()).is_err());
+        assert!(!keys.lock().unwrap().contains_key(&note_a.id));
+
+        // Unlock A -> A readable, B remains locked
+        let detail_a = unlock_note_core(&db, &keys, note_a.id.clone(), "Pass-A-111".to_string()).unwrap();
+        assert_eq!(detail_a.content, "Payload A");
+        let read_b = read_note_core(&db, &keys, note_b.id.clone()).unwrap();
+        assert!(read_b.content.starts_with("[LOCKED NOTE]"));
+
+        // Unlock B with its own password -> B readable; relocking A locks only A
+        let detail_b = unlock_note_core(&db, &keys, note_b.id.clone(), "Pass-B-222".to_string()).unwrap();
+        assert_eq!(detail_b.content, "Payload B");
+        relock_note_core(&keys, note_a.id.clone()).unwrap();
+
+        assert!(read_note_core(&db, &keys, note_a.id.clone()).unwrap().content.starts_with("[LOCKED NOTE]"));
+        assert_eq!(read_note_core(&db, &keys, note_b.id.clone()).unwrap().content, "Payload B");
+    }
+
+    #[test]
+    fn test_export_and_duplicate_enforce_unlocked_keys_not_magic_prefix() {
+        use notebox_lib::commands::notes::{
+            create_note_core, duplicate_note_core, export_note_core, lock_note_core,
+            relock_note_core, unlock_note_core,
+        };
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().to_path_buf()).unwrap();
+        let keys = Mutex::new(HashMap::new());
+
+        let literal_prefix_body = "[LOCKED NOTE] literal user documentation text";
+        let note = create_note_core(
+            &db,
+            None,
+            Some("Lock Docs".to_string()),
+            Some(literal_prefix_body.to_string()),
+        )
+        .unwrap();
+
+        lock_note_core(&db, &keys, note.id.clone(), "DocPass123!".to_string()).unwrap();
+
+        // Locked & unauthenticated -> both export and duplicate must fail
+        assert!(export_note_core(&db, &keys, note.id.clone(), "md".to_string()).is_err());
+        assert!(duplicate_note_core(&db, &keys, note.id.clone()).is_err());
+
+        // Unlocked -> export and duplicate succeed even when real content starts with "[LOCKED NOTE]"
+        let unlocked = unlock_note_core(&db, &keys, note.id.clone(), "DocPass123!".to_string()).unwrap();
+        assert_eq!(unlocked.content, literal_prefix_body);
+        let exported = export_note_core(&db, &keys, note.id.clone(), "md".to_string()).unwrap();
+        assert_eq!(exported, literal_prefix_body);
+        let copy = duplicate_note_core(&db, &keys, note.id.clone()).unwrap();
+        assert_eq!(copy.title, "Lock Docs (Copy)");
+
+        // Relocked -> blocked again
+        relock_note_core(&keys, note.id.clone()).unwrap();
+        assert!(export_note_core(&db, &keys, note.id.clone(), "md".to_string()).is_err());
+        assert!(duplicate_note_core(&db, &keys, note.id).is_err());
+    }
+
+    #[test]
+    fn test_locked_note_tags_isolated_while_locked_and_restored_after_unlock() {
+        use notebox_lib::commands::notes::{
+            create_note_core, get_notes_core_with_keys, lock_note_core, read_note_core,
+            relock_note_core, remove_note_lock_core, unlock_note_core,
+        };
+        use notebox_lib::commands::session::bootstrap_app_core;
+        use notebox_lib::commands::tags::{create_tag_core, get_tags_core_with_keys, update_tag_core_with_keys};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().unwrap();
+        let db = Database::new(dir.path().to_path_buf()).unwrap();
+        let keys = Mutex::new(HashMap::new());
+
+        let manual = create_tag_core(&db, "manualempty".to_string(), Some("#0284c7".to_string())).unwrap();
+        let secret = create_note_core(
+            &db,
+            None,
+            Some("Vault Secret".to_string()),
+            Some("Classified body #secretalpha #shared".to_string()),
+        )
+        .unwrap();
+        let _public = create_note_core(
+            &db,
+            None,
+            Some("Public Note".to_string()),
+            Some("Open note #shared".to_string()),
+        )
+        .unwrap();
+
+        let tags_before = get_tags_core_with_keys(&db, Some(&keys)).unwrap();
+        let secret_tag_id = tags_before
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case("secretalpha"))
+            .expect("secretalpha tag should exist before locking")
+            .id
+            .clone();
+        // Give secretalpha a distinct custom color to verify metadata preservation
+        update_tag_core_with_keys(
+            &db,
+            Some(&keys),
+            secret_tag_id.clone(),
+            None,
+            Some("#ec4899".to_string()),
+        )
+        .unwrap();
+
+        // Lock secret note -> unauthenticated queries must hide #secretalpha everywhere
+        lock_note_core(&db, &keys, secret.id.clone(), "LockSecret123!".to_string()).unwrap();
+
+        let tags_while_locked = get_tags_core_with_keys(&db, Some(&keys)).unwrap();
+        assert!(
+            !tags_while_locked.iter().any(|t| t.name.eq_ignore_ascii_case("secretalpha")),
+            "Locked-only tag #secretalpha must not appear while locked"
+        );
+        let shared_while_locked = tags_while_locked
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case("shared"))
+            .expect("shared tag must stay visible for public note");
+        assert_eq!(shared_while_locked.note_count, 1);
+        assert!(tags_while_locked.iter().any(|t| t.id == manual.id && t.note_count == 0));
+
+        let notes_while_locked = get_notes_core_with_keys(&db, Some(&keys), None, None, Some("all".to_string()), None).unwrap();
+        let locked_card = notes_while_locked.iter().find(|n| n.id == secret.id).unwrap();
+        assert!(locked_card.tags.is_empty(), "Locked note card summary must expose no tags");
+
+        let tag_filtered = get_notes_core_with_keys(&db, Some(&keys), None, Some("secretalpha".to_string()), None, None).unwrap();
+        assert!(tag_filtered.is_empty(), "Filtering by #secretalpha while locked must return no locked notes");
+
+        let shared_filtered = get_notes_core_with_keys(&db, Some(&keys), None, Some("shared".to_string()), None, None).unwrap();
+        assert_eq!(shared_filtered.len(), 1);
+        assert_ne!(shared_filtered[0].id, secret.id);
+
+        let unauth_read = read_note_core(&db, &keys, secret.id.clone()).unwrap();
+        assert!(unauth_read.tags.is_empty());
+
+        let boot = bootstrap_app_core(&db, &keys).unwrap();
+        assert!(!boot.tags.iter().any(|t| t.name.eq_ignore_ascii_case("secretalpha")));
+        assert!(boot.all_notes.iter().find(|n| n.id == secret.id).unwrap().tags.is_empty());
+
+        // Unlock -> restores tag associations, IDs, custom color, and Sidebar count
+        let unlocked = unlock_note_core(&db, &keys, secret.id.clone(), "LockSecret123!".to_string()).unwrap();
+        assert!(unlocked.tags.iter().any(|t| t.eq_ignore_ascii_case("secretalpha")));
+        assert!(unlocked.tags.iter().any(|t| t.eq_ignore_ascii_case("shared")));
+
+        let tags_after_unlock = get_tags_core_with_keys(&db, Some(&keys)).unwrap();
+        let restored_tag = tags_after_unlock
+            .iter()
+            .find(|t| t.name.eq_ignore_ascii_case("secretalpha"))
+            .expect("secretalpha must be restored after unlock");
+        assert_eq!(restored_tag.id, secret_tag_id);
+        assert_eq!(restored_tag.color, "#ec4899");
+        assert_eq!(restored_tag.note_count, 1);
+        assert_eq!(
+            tags_after_unlock.iter().find(|t| t.name.eq_ignore_ascii_case("shared")).unwrap().note_count,
+            2
+        );
+
+        let notes_after_unlock = get_notes_core_with_keys(&db, Some(&keys), None, None, Some("all".to_string()), None).unwrap();
+        let unlocked_card = notes_after_unlock.iter().find(|n| n.id == secret.id).unwrap();
+        assert!(unlocked_card.tags.iter().any(|t| t.eq_ignore_ascii_case("secretalpha")));
+
+        // Relock -> hides again immediately
+        relock_note_core(&keys, secret.id.clone()).unwrap();
+        let tags_after_relock = get_tags_core_with_keys(&db, Some(&keys)).unwrap();
+        assert!(!tags_after_relock.iter().any(|t| t.name.eq_ignore_ascii_case("secretalpha")));
+        assert!(read_note_core(&db, &keys, secret.id.clone()).unwrap().tags.is_empty());
+
+        // Permanent lock removal -> restores tags cleanly
+        remove_note_lock_core(&db, &keys, secret.id.clone(), "LockSecret123!".to_string()).unwrap();
+        let tags_permanent = get_tags_core_with_keys(&db, Some(&keys)).unwrap();
+        assert_eq!(
+            tags_permanent.iter().find(|t| t.name.eq_ignore_ascii_case("secretalpha")).unwrap().note_count,
+            1
+        );
+        assert_eq!(
+            tags_permanent.iter().find(|t| t.name.eq_ignore_ascii_case("shared")).unwrap().note_count,
+            2
+        );
+    }
+
+    #[test]
+    fn test_session_auto_follow_active_tab_serde_default_and_roundtrip() {
+        use notebox_lib::commands::session::{get_session_core, save_session_core};
+
+        let dir = tempdir().unwrap();
+        let vault_path = dir.path().to_path_buf();
+        let db = Database::new(vault_path.clone()).unwrap();
+
+        // Legacy session JSON without auto_follow_active_tab defaults to true
+        let notebox_dir = vault_path.join(".notebox");
+        std::fs::create_dir_all(&notebox_dir).unwrap();
+        let legacy_json = r#"{
+          "tabs": [],
+          "active_tab_id": null,
+          "selected_folder_id": null,
+          "selected_tag": null,
+          "selected_smart_folder": "all"
+        }"#;
+        std::fs::write(notebox_dir.join("session.json"), legacy_json).unwrap();
+
+        let loaded_legacy = get_session_core(&db).unwrap().expect("session should load");
+        assert!(loaded_legacy.auto_follow_active_tab, "auto_follow_active_tab must default to true");
+
+        // Saving false persists and round-trips cleanly
+        let mut updated = loaded_legacy.clone();
+        updated.auto_follow_active_tab = false;
+        save_session_core(&db, updated).unwrap();
+
+        let reloaded = get_session_core(&db).unwrap().expect("updated session should load");
+        assert!(!reloaded.auto_follow_active_tab);
     }
 }
 

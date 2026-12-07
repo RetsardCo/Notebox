@@ -93,28 +93,36 @@ impl Database {
             vault_path,
         };
 
-        db.purge_old_trash();
         db.seed_defaults()?;
-        db.sync_checklist_flags();
         Ok(db)
     }
 
     pub fn purge_old_trash(&self) -> u32 {
-        let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id, file_path FROM notes WHERE is_trash = 1 AND updated_at < datetime('now', '-30 days')") {
-            Ok(s) => s,
-            Err(_) => return 0,
-        };
-        let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-            Ok(r) => r,
-            Err(_) => return 0,
+        let expired: Vec<(String, String)> = {
+            let conn = self.lock();
+            let mut stmt = match conn.prepare("SELECT id, file_path FROM notes WHERE is_trash = 1 AND updated_at < datetime('now', '-30 days')") {
+                Ok(s) => s,
+                Err(_) => return 0,
+            };
+            let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                Ok(r) => r,
+                Err(_) => return 0,
+            };
+            rows.flatten().collect()
         };
 
-        let mut count = 0;
-        for r in rows.flatten() {
-            let (id, file_path) = r;
+        if expired.is_empty() {
+            return 0;
+        }
+
+        for (_, file_path) in &expired {
             let full_path = self.vault_path.join(file_path);
             let _ = fs::remove_file(full_path);
+        }
+
+        let conn = self.lock();
+        let mut count = 0;
+        for (id, _) in expired {
             let _ = conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [&id]);
             let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
             count += 1;
@@ -123,19 +131,23 @@ impl Database {
     }
 
     pub fn sync_checklist_flags(&self) {
-        let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id, file_path, has_checklist FROM notes WHERE is_trash = 0 AND locked = 0") {
-            Ok(s) => s,
-            Err(_) => return,
+        let candidates: Vec<(String, String, i64)> = {
+            let conn = self.lock();
+            let mut stmt = match conn.prepare("SELECT id, file_path, has_checklist FROM notes WHERE is_trash = 0 AND locked = 0") {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            rows.flatten().collect()
         };
-        let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
-            Ok(r) => r,
-            Err(_) => return,
-        };
+
         let mut to_mark_has = Vec::new();
         let mut to_mark_none = Vec::new();
-        for r in rows.flatten() {
-            let full_path = self.vault_path.join(&r.1);
+        for (id, file_path, current_flag) in candidates {
+            let full_path = self.vault_path.join(&file_path);
             if let Ok(content) = fs::read_to_string(&full_path) {
                 let lower = content.to_lowercase();
                 let has = lower.contains("- [ ]")
@@ -149,19 +161,44 @@ impl Database {
                     || lower.contains("data-type=\"taskitem\"")
                     || lower.contains("data-type=\"tasklist\"")
                     || lower.contains("task-list-item");
-                if has && r.2 == 0 {
-                    to_mark_has.push(r.0);
-                } else if !has && r.2 != 0 {
-                    to_mark_none.push(r.0);
+                if has && current_flag == 0 {
+                    to_mark_has.push(id);
+                } else if !has && current_flag != 0 {
+                    to_mark_none.push(id);
                 }
             }
         }
-        for id in to_mark_has {
-            let _ = conn.execute("UPDATE notes SET has_checklist = 1 WHERE id = ?1", [&id]);
+
+        if to_mark_has.is_empty() && to_mark_none.is_empty() {
+            return;
         }
-        for id in to_mark_none {
-            let _ = conn.execute("UPDATE notes SET has_checklist = 0 WHERE id = ?1", [&id]);
+
+        let conn = self.lock();
+        if let Ok(tx) = conn.unchecked_transaction() {
+            for id in to_mark_has {
+                let _ = tx.execute("UPDATE notes SET has_checklist = 1 WHERE id = ?1", [&id]);
+            }
+            for id in to_mark_none {
+                let _ = tx.execute("UPDATE notes SET has_checklist = 0 WHERE id = ?1", [&id]);
+            }
+            let _ = tx.commit();
         }
+    }
+
+    pub fn checklist_sync_marker_path(&self) -> PathBuf {
+        self.vault_path.join(".notebox").join(".checklist_synced_v1")
+    }
+
+    /// Runs the legacy O(N) disk scan at most once per vault, persisting a marker
+    /// so subsequent startups never re-read every Markdown file from disk.
+    pub fn sync_checklist_flags_if_needed(&self) -> bool {
+        let marker = self.checklist_sync_marker_path();
+        if marker.exists() {
+            return false;
+        }
+        self.sync_checklist_flags();
+        let _ = fs::write(&marker, b"1");
+        true
     }
 
     pub fn get_vault_path(&self) -> PathBuf {
@@ -326,6 +363,9 @@ Checklists let you track tasks, action items, and todos seamlessly:
                     (&welcome_id, "Welcome to Notebox", welcome_content, "#welcome #notebox"),
                 );
             }
+
+            // Freshly seeded vault already has accurate has_checklist flags
+            let _ = fs::write(self.checklist_sync_marker_path(), b"1");
         }
 
         Ok(())

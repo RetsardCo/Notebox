@@ -291,16 +291,21 @@ describe('Phase 2 Stage B Component, Settings, Export & CSS Guards (P2-27..P2-40
     expect(passwordSrc).toMatch(/appState\.closePasswordModal\(\)/);
   });
 
-  it('P2-29, P2-30, P2-33: CSS binds --editor-font-size, line-height 1.7, density rules, and find highlights', () => {
+  it('P2-29, P2-30, P2-33: CSS binds --editor-font-size, --editor-line-height, --editor-paragraph-spacing, density rules, and find highlights', () => {
     expect(appCssSrc).toMatch(/font-size:\s*var\(--editor-font-size,\s*15px\);/);
-    expect(appCssSrc).toMatch(/line-height:\s*1\.7;/);
+    expect(appCssSrc).toMatch(/line-height:\s*var\(--editor-line-height,\s*1\.3\);/);
+    expect(appCssSrc).toMatch(/margin-bottom:\s*var\(--editor-paragraph-spacing,\s*0em\);/);
     expect(appCssSrc).toMatch(/:root\[data-density="compact"\]/);
     expect(appCssSrc).toMatch(/:root\[data-density="spacious"\]/);
     expect(appCssSrc).toMatch(/\.editor-find-highlight/);
     expect(appCssSrc).toMatch(/\.editor-find-highlight-active/);
     expect(editorSrc).toMatch(/--editor-font-size:\s*\{appState\.fontSize\}px;/);
+    expect(editorSrc).toMatch(/--editor-line-height:\s*\{appState\.lineHeight\};/);
+    expect(editorSrc).toMatch(/--editor-paragraph-spacing:\s*\{appState\.paragraphSpacing\}em;/);
     expect(settingsSrc).toMatch(/appState\.setDensity\(/);
-    expect(settingsSrc).toMatch(/line-height:\s*1\.7/);
+    expect(settingsSrc).toMatch(/appState\.setLineHeight\(/);
+    expect(settingsSrc).toMatch(/appState\.setParagraphSpacing\(/);
+    expect(settingsSrc).toMatch(/line-height:\s*\{appState\.lineHeight\}/);
     expect(settingsSrc).toMatch(/py-0\.5/);
     expect(settingsSrc).not.toMatch(/py-0\.2\b/);
   });

@@ -415,6 +415,17 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Cold profile before bootstrap_app resolves saved theme: expose native theme background instead of Lavender default */
+:root[data-theme-pending="1"],
+:root[data-theme-pending="1"] body {
+  background: transparent !important;
+}
+
+:root[data-theme-pending="1"] body {
+  opacity: 0;
+  visibility: hidden;
+}
+
 /* Custom Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
@@ -449,7 +460,7 @@ body {
   min-height: 100%;
   color: var(--text-primary);
   user-select: text;
-  line-height: 1.75;
+  line-height: var(--editor-line-height, 1.3);
   font-family: var(--font-sans);
   cursor: text;
   display: block;
@@ -461,8 +472,12 @@ body {
 }
 
 .ProseMirror p {
-  margin-bottom: 1.15em;
-  line-height: 1.75;
+  margin-bottom: var(--editor-paragraph-spacing, 0em);
+  line-height: inherit;
+}
+
+.ProseMirror > p:last-child {
+  margin-bottom: 0;
 }
 
 .ProseMirror h1 {
@@ -501,12 +516,41 @@ body {
 .ProseMirror ul,
 .ProseMirror ol {
   padding-left: 1.6em;
-  margin-bottom: 1.15em;
+  margin-bottom: 0.75em;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: circle;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: square;
+}
+
+.ProseMirror ol {
+  list-style-type: decimal;
+}
+
+.ProseMirror li > ul,
+.ProseMirror li > ol {
+  margin-top: 0.2em;
+  margin-bottom: 0.2em;
 }
 
 .ProseMirror li {
-  margin-bottom: 0.35em;
-  line-height: 1.65;
+  margin-bottom: 0.25em;
+  line-height: var(--editor-line-height, 1.3);
+}
+
+.ProseMirror li p,
+.ProseMirror ul[data-type="taskList"] li p,
+.ProseMirror th p,
+.ProseMirror td p {
+  margin-bottom: 0;
 }
 
 /* Task lists / Checklists */
@@ -520,12 +564,12 @@ ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
   gap: 0.55em;
-  margin-bottom: 0.4em;
+  margin-bottom: 0.35em;
 }
 
 ul[data-type="taskList"] li > label {
   user-select: none;
-  margin-top: 0.2em;
+  margin-top: max(0px, calc((1em * var(--editor-line-height, 1.3) - 17px) / 2));
 }
 
 ul[data-type="taskList"] li > label input[type="checkbox"] {
@@ -621,6 +665,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   border: 1px solid var(--border);
   padding: 8px 12px;
   text-align: left;
+  position: relative;
 }
 
 .ProseMirror th {
@@ -631,6 +676,22 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .ProseMirror tr:nth-child(even) {
   background-color: var(--border-subtle);
+}
+
+.ProseMirror.resize-cursor {
+  cursor: col-resize;
+}
+
+.ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background-color: var(--accent);
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: 20;
 }
 
 /* Images */
@@ -979,7 +1040,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 .editor-content-container .ProseMirror {
   flex: 1 1 auto;
   min-height: 100%;
-  line-height: 1.7;
+  line-height: var(--editor-line-height, 1.3);
   font-size: var(--editor-font-size, 15px);
 }
 

@@ -1,9 +1,25 @@
-use crate::commands::notes::AppState;
+use crate::commands::folders::get_folders_core;
+use crate::commands::notes::{get_notes_core_with_keys, read_note_core, AppState};
+use crate::commands::tags::get_tags_core_with_keys;
 use crate::db::Database;
-use crate::models::SessionState;
-use std::collections::HashSet;
+use crate::models::{Folder, NoteDetail, NoteSummary, SessionState, Tag};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::sync::{Arc, Mutex};
 use tauri::State;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BootstrapPayload {
+    pub vault_path: String,
+    pub folders: Vec<Folder>,
+    pub tags: Vec<Tag>,
+    pub session: Option<SessionState>,
+    pub session_error: Option<String>,
+    pub all_notes: Vec<NoteSummary>,
+    pub trash_notes: Vec<NoteSummary>,
+    pub initial_note: Option<NoteDetail>,
+}
 
 fn redact_locked_tabs(db: &Database, session: &mut SessionState) -> Result<(), String> {
     let locked_ids: HashSet<String> = {
@@ -74,9 +90,93 @@ pub fn save_session_core(db: &Database, mut session: SessionState) -> Result<(),
     Ok(())
 }
 
+pub fn bootstrap_app_core(
+    db: &Database,
+    unlocked_keys: &Mutex<HashMap<String, String>>,
+) -> Result<BootstrapPayload, String> {
+    let vault_path = db.get_vault_path().to_string_lossy().to_string();
+
+    let (session, session_error) = match get_session_core(db) {
+        Ok(s) => (s, None),
+        Err(e) => (None, Some(e)),
+    };
+
+    let sort_by = session.as_ref().and_then(|s| s.sort_by.clone());
+    let folders = get_folders_core(db)?;
+    let tags = get_tags_core_with_keys(db, Some(unlocked_keys))?;
+    let all_notes = get_notes_core_with_keys(
+        db,
+        Some(unlocked_keys),
+        None,
+        None,
+        Some("all".to_string()),
+        sort_by.clone(),
+    )?;
+    let trash_notes = get_notes_core_with_keys(
+        db,
+        Some(unlocked_keys),
+        None,
+        None,
+        Some("trash".to_string()),
+        sort_by,
+    )?;
+
+    // If no restorable unlocked tab exists in session, pre-read the first unlocked visible note
+    // so first-ever launch also completes in a single IPC without leaking locked notes.
+    let existing_unlocked_ids: HashSet<&str> = all_notes
+        .iter()
+        .chain(trash_notes.iter())
+        .filter(|n| !n.locked)
+        .map(|n| n.id.as_str())
+        .collect();
+
+    let has_restorable_tab = session.as_ref().is_some_and(|s| {
+        s.tabs.iter().any(|t| match t.note_id.as_deref() {
+            None => true,
+            Some(id) => existing_unlocked_ids.contains(id),
+        })
+    });
+
+    let initial_note = if !has_restorable_tab {
+        let candidate_id = match session.as_ref().map(|s| s.startup_view.as_str()) {
+            Some("pinned") => all_notes
+                .iter()
+                .find(|n| n.pinned && !n.locked)
+                .map(|n| n.id.clone()),
+            _ => all_notes.iter().find(|n| !n.locked).map(|n| n.id.clone()),
+        };
+        candidate_id.and_then(|id| read_note_core(db, unlocked_keys, id).ok())
+    } else {
+        None
+    };
+
+    Ok(BootstrapPayload {
+        vault_path,
+        folders,
+        tags,
+        session,
+        session_error,
+        all_notes,
+        trash_notes,
+        initial_note,
+    })
+}
+
 #[tauri::command]
-pub fn get_session(state: State<'_, AppState>) -> Result<Option<SessionState>, String> {
-    get_session_core(&state.db)
+pub async fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
+    let db = Arc::clone(&state.db);
+    let unlocked_keys = Arc::clone(&state.unlocked_keys);
+    tauri::async_runtime::spawn_blocking(move || bootstrap_app_core(&db, &unlocked_keys))
+        .await
+        .map_err(|e| format!("Failed to join bootstrap_app task: {}", e))?
+}
+
+#[tauri::command]
+pub async fn get_session(state: State<'_, AppState>) -> Result<Option<SessionState>, String> {
+    let db = Arc::clone(&state.db);
+    tauri::async_runtime::spawn_blocking(move || get_session_core(&db))
+        .await
+        .map_err(|e| format!("Failed to join get_session task: {}", e))?
 }
 
 #[tauri::command]

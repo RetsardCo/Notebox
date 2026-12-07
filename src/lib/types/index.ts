@@ -83,13 +83,27 @@ export interface SessionState {
   theme: string;
   view_mode: 'list' | 'gallery';
   word_wrap: boolean;
+  auto_follow_active_tab?: boolean;
   font_size: number;
+  line_height?: number;
+  paragraph_spacing?: number;
   density?: 'compact' | 'comfortable' | 'spacious';
   zoom_level?: number;
   sort_by?: SortOption;
   startup_view?: 'all' | 'pinned' | 'last_session';
   confirm_tag_delete?: boolean;
   confirm_permanent_delete?: boolean;
+}
+
+export interface BootstrapPayload {
+  vault_path: string;
+  folders: Folder[];
+  tags: Tag[];
+  session: SessionState | null;
+  session_error: string | null;
+  all_notes: NoteSummary[];
+  trash_notes: NoteSummary[];
+  initial_note: NoteDetail | null;
 }
 
 export interface SearchResult {

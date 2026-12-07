@@ -13,7 +13,11 @@
   let dialogRef = $state<HTMLDivElement | null>(null);
   let closeButtonRef = $state<HTMLButtonElement | null>(null);
 
-  const canExport = $derived(Boolean(appState.activeTab) && !isExporting);
+  const canExport = $derived(
+    Boolean(appState.activeTab) &&
+      !appState.isTabLockedAndUnauthenticated(appState.activeTab) &&
+      !isExporting,
+  );
 
   function closeModal() {
     onClose();
@@ -52,7 +56,7 @@
 
   async function exportAsMarkdown() {
     const tab = appState.activeTab;
-    if (!tab || isExporting) return;
+    if (!tab || isExporting || appState.isTabLockedAndUnauthenticated(tab)) return;
     isExporting = true;
     try {
       const filename = `${sanitizeFilename(tab.title)}.md`;
@@ -72,7 +76,7 @@
 
   async function exportAsText() {
     const tab = appState.activeTab;
-    if (!tab || isExporting) return;
+    if (!tab || isExporting || appState.isTabLockedAndUnauthenticated(tab)) return;
     isExporting = true;
     try {
       const plain = tab.content
@@ -96,7 +100,7 @@
 
   async function exportAsHtml() {
     const tab = appState.activeTab;
-    if (!tab || isExporting) return;
+    if (!tab || isExporting || appState.isTabLockedAndUnauthenticated(tab)) return;
     isExporting = true;
     try {
       const { markdownToHtml } = await import('$lib/utils/markdown');
@@ -137,7 +141,7 @@
   }
 
   function handlePrint() {
-    if (!appState.activeTab || isExporting) return;
+    if (!appState.activeTab || isExporting || appState.isTabLockedAndUnauthenticated(appState.activeTab)) return;
     isExporting = true;
     try {
       window.print();

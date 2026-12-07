@@ -4,7 +4,39 @@
     <meta charset="utf-8" />
     <link rel="icon" href="%sveltekit.assets%/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Tauri + SvelteKit + Typescript App</title>
+    <title>Notebox</title>
+    <script>
+      (function () {
+        try {
+          var bgMap = {
+            'warm-paper': '#ede5d8',
+            midnight: '#0d1218',
+            dark: '#0d1218',
+            forest: '#0b1510',
+            ocean: '#dce7f2',
+            lavender: '#faf5fb',
+            light: '#faf5fb',
+            sunset: '#1a1215'
+          };
+          var theme = localStorage.getItem('notebox:theme');
+          if (theme && bgMap[theme]) {
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.style.backgroundColor = bgMap[theme];
+          } else {
+            // Cold profile without cached theme: keep viewport canvas transparent over the
+            // native Rust-configured theme background until bootstrap applies data-theme.
+            document.documentElement.setAttribute('data-theme-pending', '1');
+            setTimeout(function () {
+              document.documentElement.removeAttribute('data-theme-pending');
+            }, 1000);
+          }
+          var density = localStorage.getItem('notebox:density');
+          if (density === 'compact' || density === 'comfortable' || density === 'spacious') {
+            document.documentElement.setAttribute('data-density', density);
+          }
+        } catch (_) {}
+      })();
+    </script>
     %sveltekit.head%
   </head>
   <body data-sveltekit-preload-data="hover">

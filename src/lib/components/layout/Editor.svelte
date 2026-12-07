@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import { appState } from '$lib/stores/appState.svelte';
   import { imageService, isTauri } from '$lib/services/ipc';
   import { markdownToHtml, htmlToMarkdown } from '$lib/utils/markdown';
   import { Editor, Extension, wrappingInputRule } from '@tiptap/core';
-  import { Plugin, PluginKey } from '@tiptap/pm/state';
+  import { EditorState, Plugin, PluginKey } from '@tiptap/pm/state';
   import { Decoration, DecorationSet } from '@tiptap/pm/view';
   import { StarterKit } from '@tiptap/starter-kit';
   import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
@@ -16,6 +16,11 @@
   import { Underline } from '@tiptap/extension-underline';
   import { FileText } from '@lucide/svelte';
   import { handleZoomWheel, createWheelAccumulator } from '$lib/utils/zoom';
+  import {
+    inspectEditorPointerHit,
+    shouldPreventEditorMouseDown,
+    isScrollbarPointerEvent,
+  } from '$lib/utils/editorSelection';
 
   const CustomImage = Image.extend({
     addAttributes() {
@@ -57,6 +62,7 @@
   let isInternalUpdate = false;
   let isRestoringViewport = false;
   let loadGeneration = 0;
+  let isHydratingTab = $state(false);
   let viewportSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let currentFindQuery = '';
   let currentFindIndex = -1;
@@ -135,7 +141,7 @@
   });
 
   export function executeCommand(command: string, arg?: any) {
-    if (!editor) return;
+    if (!editor || appState.isTabLockedAndUnauthenticated(appState.activeTab)) return;
 
     switch (command) {
       case 'bold':
@@ -266,7 +272,9 @@
   }
 
   export function replaceText(search: string, replaceWith: string): { total: number; current: number } {
-    if (!editor || !search) return { total: 0, current: 0 };
+    if (!editor || !search || appState.isTabLockedAndUnauthenticated(appState.activeTab)) {
+      return { total: 0, current: 0 };
+    }
     const matches = getMatches(search);
     if (matches.length === 0) {
       return findText(search, true, true);
@@ -281,7 +289,9 @@
   }
 
   export function replaceAllText(search: string, replaceWith: string): { total: number; current: number } {
-    if (!editor || !search) return { total: 0, current: 0 };
+    if (!editor || !search || appState.isTabLockedAndUnauthenticated(appState.activeTab)) {
+      return { total: 0, current: 0 };
+    }
     const matches = getMatches(search);
     if (matches.length === 0) return { total: 0, current: 0 };
 
@@ -298,6 +308,7 @@
 
   async function handleImageFile(file: File) {
     if (!file || !file.type.startsWith('image/')) return;
+    if (appState.isTabLockedAndUnauthenticated(appState.activeTab)) return;
     const reader = new FileReader();
     reader.onerror = () => {
       appState.pushToast({
@@ -490,11 +501,12 @@
       ],
       editorProps: {
         attributes: {
-          class: 'focus:outline-none min-h-full leading-relaxed select-text cursor-text',
+          class: 'focus:outline-none min-h-full select-text cursor-text',
         },
       },
-      onUpdate: ({ editor: ed }) => {
-        if (isInternalUpdate) return;
+      onUpdate: ({ editor: ed, transaction }) => {
+        if (isInternalUpdate || !transaction.docChanged) return;
+        if (appState.isTabLockedAndUnauthenticated(appState.activeTab)) return;
         const html = ed.getHTML();
         const md = htmlToMarkdown(html);
         if (md === lastLoadedContent) return;
@@ -532,6 +544,42 @@
     }
   });
 
+  function resetEditorDocWithoutHistory(html: string) {
+    if (!editor) return;
+    const prevInternal = isInternalUpdate;
+    isInternalUpdate = true;
+    try {
+      editor.commands.setContent(html, { emitUpdate: false });
+      // Recreate EditorState so prosemirror-history undo/redo stacks from any prior
+      // (potentially locked) note are completely wiped and cannot leak via Ctrl+Z.
+      const freshState = EditorState.create({
+        doc: editor.state.doc,
+        plugins: editor.state.plugins,
+      });
+      editor.view.updateState(freshState);
+    } finally {
+      isInternalUpdate = prevInternal;
+    }
+  }
+
+  function clearEditorForLockedOrEmptyState() {
+    ++loadGeneration;
+    isHydratingTab = false;
+    if (viewportSaveTimer) {
+      clearTimeout(viewportSaveTimer);
+      viewportSaveTimer = null;
+    }
+    lastLoadedTabId = null;
+    lastLoadedContent = '';
+    if (editor) {
+      if (editor.isEditable) {
+        editor.setEditable(false, false);
+      }
+      resetEditorDocWithoutHistory('');
+    }
+    appState.resetFormatting();
+  }
+
   async function loadTabContent(tabId: string, content: string) {
     if (!editor) {
       initEditor();
@@ -539,6 +587,7 @@
     }
 
     const gen = ++loadGeneration;
+    const isSwitchingTab = lastLoadedTabId !== tabId;
     if (viewportSaveTimer) {
       clearTimeout(viewportSaveTimer);
       viewportSaveTimer = null;
@@ -549,14 +598,21 @@
 
     const targetTab = appState.tabs.find((t) => t.id === tabId) ?? appState.activeTab;
     const record = targetTab?.note_id ? appState.getNoteRecord(targetTab.note_id) : null;
+    const isLockedUnauthenticated = Boolean(
+      targetTab && appState.isTabLockedAndUnauthenticated(targetTab),
+    );
     const isLockedPlaceholder =
+      isLockedUnauthenticated ||
       (!!record?.locked && content.startsWith('[LOCKED NOTE]')) ||
       content.startsWith('[LOCKED NOTE] Please enter password');
     const isTrashed = !!record?.is_trash;
 
-    editor.setEditable(!isLockedPlaceholder && !isTrashed);
-    lastLoadedTabId = tabId;
-    lastLoadedContent = content;
+    if (isLockedUnauthenticated) {
+      clearEditorForLockedOrEmptyState();
+      return;
+    }
+
+    const shouldBeEditable = !isLockedPlaceholder && !isTrashed;
 
     // Clean leading duplicate H1 heading matching note title (so title is not rendered twice)
     let cleanedContent = content;
@@ -573,40 +629,75 @@
       cleanedContent = cleanedContent.replace(genericH1Regex, '');
     }
 
-    // Keep tab.content and lastLoadedContent synchronized with cleanedContent
-    // without marking dirty, ensuring onUpdate or reactivity effects never trigger a false auto-save
+    // Keep tab.content synchronized with cleanedContent without marking dirty
     if (targetTab && targetTab.id === tabId && targetTab.content !== cleanedContent) {
       targetTab.content = cleanedContent;
     }
-    lastLoadedContent = cleanedContent;
 
     let html = markdownToHtml(cleanedContent);
 
-    // Resolve any relative image paths (e.g. .assets/images/...)
+    // Resolve any relative image paths (e.g. .assets/images/...) asynchronously
+    const pendingImages: Array<{ fullTag: string; relPath: string }> = [];
     if (isTauri && html.includes('.assets/images/')) {
-      const imgRegex = /<img([^>]*?)data-src="(\.assets\/images\/[^"]+)"([^>]*?)>/g;
-      const matches = [...html.matchAll(imgRegex)];
-      for (const m of matches) {
-        if (gen !== loadGeneration || appState.activeTabId !== tabId) return;
+      const imgTagRegex = /<img\b[^>]*>/gi;
+      for (const m of html.matchAll(imgTagRegex)) {
         const fullTag = m[0];
-        const relPath = m[2];
-        try {
-          const dataUrl = await imageService.getImageData(relPath);
+        const dataSrcMatch = fullTag.match(/\bdata-src=["'](\.assets\/images\/[^"']+)["']/i);
+        const srcMatch = fullTag.match(/\bsrc=["'](\.assets\/images\/[^"']+)["']/i);
+        const relPath = dataSrcMatch?.[1] ?? srcMatch?.[1] ?? null;
+        if (relPath) {
+          pendingImages.push({ fullTag, relPath });
+        }
+      }
+    }
+
+    if (pendingImages.length > 0) {
+      // Security hardening: scrub outgoing document, history, and editability BEFORE awaiting image hydration
+      isHydratingTab = true;
+      lastLoadedTabId = tabId;
+      lastLoadedContent = cleanedContent;
+      if (editor.isEditable) {
+        editor.setEditable(false, false);
+      }
+      if (isSwitchingTab) {
+        resetEditorDocWithoutHistory('');
+      }
+      try {
+        for (const { fullTag, relPath } of pendingImages) {
           if (gen !== loadGeneration || appState.activeTabId !== tabId) return;
-          const updatedTag = fullTag.replace(/src="[^"]*"/, `src="${dataUrl}"`);
-          html = html.replace(fullTag, updatedTag);
-        } catch (e) {
-          console.warn('Failed to load image data for:', relPath, e);
-          appState.pushToast({
-            type: 'warning',
-            message: 'Could not load an embedded image.',
-            detail: relPath,
-          });
+          try {
+            const dataUrl = await imageService.getImageData(relPath);
+            if (gen !== loadGeneration || appState.activeTabId !== tabId) return;
+            let updatedTag = /\bsrc=["'][^"']*["']/i.test(fullTag)
+              ? fullTag.replace(/\bsrc=["'][^"']*["']/i, `src="${dataUrl}"`)
+              : fullTag.replace(/<img\b/i, `<img src="${dataUrl}"`);
+            if (!/\bdata-src=/i.test(updatedTag)) {
+              updatedTag = updatedTag.replace(/<img\b/i, `<img data-src="${relPath}"`);
+            }
+            html = html.replace(fullTag, updatedTag);
+          } catch (e) {
+            console.warn('Failed to load image data for:', relPath, e);
+            appState.pushToast({
+              type: 'warning',
+              message: 'Could not load an embedded image.',
+              detail: relPath,
+            });
+          }
+        }
+      } finally {
+        if (gen === loadGeneration) {
+          isHydratingTab = false;
         }
       }
     }
 
     if (gen !== loadGeneration || appState.activeTabId !== tabId || !editor) return;
+
+    lastLoadedTabId = tabId;
+    lastLoadedContent = cleanedContent;
+    if (editor.isEditable !== shouldBeEditable) {
+      editor.setEditable(shouldBeEditable, false);
+    }
 
     const savedLine = targetTab?.cursor_line ?? 1;
     const savedCol = targetTab?.cursor_ch ?? 1;
@@ -615,7 +706,7 @@
     isRestoringViewport = true;
     isInternalUpdate = true;
     try {
-      editor.commands.setContent(html, { emitUpdate: false });
+      resetEditorDocWithoutHistory(html);
       if (savedLine > 1 || savedCol > 1) {
         try {
           const targetPos = resolveDocPosFromLineCol(editor.state.doc, savedLine, savedCol);
@@ -646,6 +737,45 @@
     updateFormattingFromEditor();
   }
 
+  function handleEditorMouseDown(e: MouseEvent) {
+    if (e.button !== 0 || !editor || !outerContainer) return;
+    if (isScrollbarPointerEvent(outerContainer, e.clientX, e.clientY)) return;
+
+    const target = e.target instanceof HTMLElement ? e.target : null;
+    if (
+      target?.closest(
+        'input, textarea, button, a, select, label, .wiki-link, .column-resize-handle, .note-metadata-line, .note-header-area',
+      )
+    ) {
+      return;
+    }
+
+    const pmEl = editor.view?.dom;
+    if (!pmEl) return;
+
+    // prosemirror-tables places `resize-cursor` on `.ProseMirror` while hovering/dragging a column edge
+    // and dispatches mousedown on `<th>`/`<td>` (its `.column-resize-handle` has pointer-events: none).
+    // Letting prosemirror-tables handle mousedown preserves active text selection via its own preventDefault().
+    if (pmEl.classList.contains('resize-cursor')) {
+      return;
+    }
+
+    const domSel = typeof window !== 'undefined' ? window.getSelection() : null;
+    const hasDomSelection = Boolean(
+      domSel &&
+        !domSel.isCollapsed &&
+        domSel.anchorNode &&
+        pmEl.contains(domSel.anchorNode),
+    );
+    const hasSelection = hasDomSelection || (editor.isFocused && !editor.state.selection.empty);
+    const hitKind = inspectEditorPointerHit(pmEl, target, e.clientX, e.clientY);
+
+    if (shouldPreventEditorMouseDown(hitKind, hasSelection)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }
+
   function handleEditorClick(e: MouseEvent) {
     const target = e.target as HTMLElement;
 
@@ -660,26 +790,6 @@
         appState.openNoteByTitle(title);
       }
       return;
-    }
-
-    // Never steal focus or interfere if clicking title input, buttons, inputs, links, or header area
-    if (target.closest('input, textarea, button, a, select, [contenteditable="true"], .note-metadata-line, .note-header-area')) {
-      return;
-    }
-
-    // Only focus editor if clicked inside or below the ProseMirror editor element, never in header/title area
-    if (editor && editorElement) {
-      const editorRect = editorElement.getBoundingClientRect();
-      if (e.clientY >= editorRect.top && !target.closest('.ProseMirror')) {
-        const activeRecord = appState.activeNoteRecord ?? appState.getNoteRecord(appState.activeTab?.note_id);
-        const isLockedPlaceholder =
-          !!activeRecord?.locked && (appState.activeTab?.content || '').startsWith('[LOCKED NOTE]');
-        const isTrashed = !!activeRecord?.is_trash;
-        if (!isLockedPlaceholder && !isTrashed) {
-          editor.setEditable(true);
-          editor.chain().focus('end').run();
-        }
-      }
     }
   }
 
@@ -697,29 +807,46 @@
 
   // React to tab switch or note unlock/content sync
   $effect(() => {
-    if (editorElement && !editor) {
-      initEditor();
-    }
+    const el = editorElement;
     const tab = appState.activeTab;
-    if (tab && editor) {
-      if (tab.id !== lastLoadedTabId || (!tab.is_dirty && tab.content !== lastLoadedContent)) {
-        loadTabContent(tab.id, tab.content);
+    const tabId = tab?.id ?? null;
+    const tabContent = tab?.content ?? '';
+    const tabIsDirty = tab?.is_dirty ?? false;
+    const isLockedUnauthenticated = Boolean(
+      tab && appState.isTabLockedAndUnauthenticated(tab),
+    );
+
+    untrack(() => {
+      if (el && !editor) {
+        initEditor();
       }
-    } else if (!tab) {
-      appState.resetFormatting();
-    }
+      if (!tab || !tabId || isLockedUnauthenticated) {
+        clearEditorForLockedOrEmptyState();
+        return;
+      }
+      if (editor) {
+        if (tabId !== lastLoadedTabId || (!tabIsDirty && tabContent !== lastLoadedContent)) {
+          void loadTabContent(tabId, tabContent);
+        }
+      }
+    });
   });
 
-  // React to Trash status changes (e.g., Restore clicked on banner)
+  // React to Trash / Lock / Hydration status changes (e.g., Restore clicked on banner)
   $effect(() => {
     const tab = appState.activeTab;
     if (!tab || !editor) return;
     const record = tab.note_id ? (appState.activeNoteRecord ?? appState.getNoteRecord(tab.note_id)) : null;
+    const isLockedUnauthenticated = appState.isTabLockedAndUnauthenticated(tab);
     const isLockedPlaceholder =
+      isLockedUnauthenticated ||
       (!!record?.locked && (tab.content || '').startsWith('[LOCKED NOTE]')) ||
       (tab.content || '').startsWith('[LOCKED NOTE] Please enter password');
     const isTrashed = !!record?.is_trash;
-    editor.setEditable(!isLockedPlaceholder && !isTrashed);
+    const shouldBeEditable = !isLockedPlaceholder && !isTrashed && !isHydratingTab;
+    if (editor.isEditable !== shouldBeEditable) {
+      editor.setEditable(shouldBeEditable, false);
+    }
   });
 
   // Clear Find decorations when FindReplace closes
@@ -839,6 +966,7 @@
   onpaste={handlePaste}
   ondrop={handleDrop}
   ondragover={(e) => e.preventDefault()}
+  onmousedowncapture={handleEditorMouseDown}
   onclick={handleEditorClick}
   onkeydown={handleEditorKeyDown}
   role="region"
@@ -851,11 +979,12 @@
   >
     <div
       class="w-full min-h-full flex flex-col editor-content-container"
-      style="--editor-font-size: {appState.fontSize}px;"
+      style="--editor-font-size: {appState.fontSize}px; --editor-line-height: {appState.lineHeight}; --editor-paragraph-spacing: {appState.paragraphSpacing}em;"
     >
       {#if appState.activeTab}
         {@const activeRecord = appState.activeTab.note_id ? (appState.activeNoteRecord ?? appState.getNoteRecord(appState.activeTab.note_id)) : null}
         {@const isTrashed = !!activeRecord?.is_trash}
+        {@const isLockedBlocked = appState.isTabLockedAndUnauthenticated(appState.activeTab)}
         {@const meta = getNoteMetadata(appState.activeTab)}
         {#if isTrashed && activeRecord}
           <div
@@ -885,10 +1014,10 @@
             onkeydown={handleTitleKeyDown}
             onmousedown={(e) => e.stopPropagation()}
             onclick={(e) => e.stopPropagation()}
-            readonly={isTrashed}
-            aria-readonly={isTrashed}
+            readonly={isTrashed || isLockedBlocked}
+            aria-readonly={isTrashed || isLockedBlocked}
             placeholder="Untitled Note"
-            class="w-full text-[30px] font-bold tracking-tight bg-transparent border-none outline-none mb-1.5 select-text {isTrashed ? 'cursor-default opacity-80' : 'cursor-text'}"
+            class="w-full text-[30px] font-bold tracking-tight bg-transparent border-none outline-none mb-1.5 select-text {isTrashed || isLockedBlocked ? 'cursor-default opacity-80' : 'cursor-text'}"
             style="color: var(--text-primary);"
           />
 

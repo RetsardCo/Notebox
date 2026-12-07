@@ -434,7 +434,7 @@
             <div class="space-y-4">
               <div>
                 <h3 class="text-base font-bold tracking-tight mb-1" style="color: var(--text-primary);">Editor Settings</h3>
-                <p class="text-xs" style="color: var(--text-secondary);">Configure writing fonts, text scaling, line wrapping, and typography.</p>
+                <p class="text-xs" style="color: var(--text-secondary);">Configure writing fonts, text scaling, line wrapping, typography, and tab behavior.</p>
               </div>
 
               <!-- Font Size -->
@@ -464,10 +464,98 @@
                         appState.fontSize = sizePreset;
                         appState.scheduleSessionSave();
                       }}
-                      class="px-3 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer {appState.fontSize === sizePreset ? 'bg-[var(--accent)] text-white' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
-                      style={appState.fontSize === sizePreset ? '' : 'background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                      class="px-3 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer {appState.fontSize === sizePreset ? '' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+                      style={appState.fontSize === sizePreset ? 'background-color: var(--accent); border-color: var(--accent); color: var(--accent-contrast, #ffffff);' : 'background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);'}
                     >
                       {sizePreset}px
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <!-- Line Spacing -->
+              <div class="p-4 rounded-xl border space-y-3" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label for="settings-line-height" class="font-semibold text-xs block" style="color: var(--text-primary);">Line Spacing</label>
+                    <span class="text-[11px]" style="color: var(--text-tertiary);">Control vertical pitch between wrapped lines inside paragraphs and lists.</span>
+                  </div>
+                  <span class="font-mono text-xs font-semibold px-2.5 py-0.5 rounded-md border" style="background-color: var(--bg-modal); border-color: var(--border); color: var(--text-primary);">
+                    {appState.lineHeight.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  id="settings-line-height"
+                  type="range"
+                  min="1.15"
+                  max="2.0"
+                  step="0.05"
+                  value={appState.lineHeight}
+                  oninput={(e) => appState.setLineHeight(parseFloat((e.currentTarget as HTMLInputElement).value))}
+                  class="w-full accent-[var(--accent)] cursor-pointer"
+                />
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  {#each [
+                    { label: 'Tight (1.20)', value: 1.2 },
+                    { label: 'Compact (1.30)', value: 1.3 },
+                    { label: 'Balanced (1.50)', value: 1.5 },
+                    { label: 'Relaxed (1.75)', value: 1.75 },
+                  ] as lhPreset}
+                    {@const isActive = Math.abs(appState.lineHeight - lhPreset.value) < 0.005}
+                    <button
+                      type="button"
+                      aria-pressed={isActive}
+                      onclick={() => appState.setLineHeight(lhPreset.value)}
+                      class="px-3 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer {isActive ? 'font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+                      style={isActive
+                        ? 'background-color: var(--accent); border-color: var(--accent); color: var(--accent-contrast, #ffffff);'
+                        : 'background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                    >
+                      {lhPreset.label}
+                    </button>
+                  {/each}
+                </div>
+              </div>
+
+              <!-- Paragraph Spacing -->
+              <div class="p-4 rounded-xl border space-y-3" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
+                <div class="flex items-center justify-between">
+                  <div>
+                    <label for="settings-paragraph-spacing" class="font-semibold text-xs block" style="color: var(--text-primary);">Paragraph Spacing</label>
+                    <span class="text-[11px]" style="color: var(--text-tertiary);">Adjust extra vertical gap after paragraphs without inflating lists or tables.</span>
+                  </div>
+                  <span class="font-mono text-xs font-semibold px-2.5 py-0.5 rounded-md border" style="background-color: var(--bg-modal); border-color: var(--border); color: var(--text-primary);">
+                    {appState.paragraphSpacing === 0 ? '0 (None)' : `${appState.paragraphSpacing.toFixed(2)}em`}
+                  </span>
+                </div>
+                <input
+                  id="settings-paragraph-spacing"
+                  type="range"
+                  min="0"
+                  max="1.25"
+                  step="0.05"
+                  value={appState.paragraphSpacing}
+                  oninput={(e) => appState.setParagraphSpacing(parseFloat((e.currentTarget as HTMLInputElement).value))}
+                  class="w-full accent-[var(--accent)] cursor-pointer"
+                />
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  {#each [
+                    { label: 'None (0)', value: 0 },
+                    { label: 'Compact (0.25)', value: 0.25 },
+                    { label: 'Normal (0.60)', value: 0.6 },
+                    { label: 'Wide (1.15)', value: 1.15 },
+                  ] as paraPreset}
+                    {@const isActive = Math.abs(appState.paragraphSpacing - paraPreset.value) < 0.005}
+                    <button
+                      type="button"
+                      aria-pressed={isActive}
+                      onclick={() => appState.setParagraphSpacing(paraPreset.value)}
+                      class="px-3 py-1 rounded-lg border text-[11px] font-medium transition cursor-pointer {isActive ? 'font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+                      style={isActive
+                        ? 'background-color: var(--accent); border-color: var(--accent); color: var(--accent-contrast, #ffffff);'
+                        : 'background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                    >
+                      {paraPreset.label}
                     </button>
                   {/each}
                 </div>
@@ -485,24 +573,75 @@
                     appState.wordWrap = !appState.wordWrap;
                     appState.scheduleSessionSave();
                   }}
-                  class="px-4 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer {appState.wordWrap ? 'bg-[var(--accent)] text-white border-transparent' : 'border-[var(--border)] text-[var(--text-secondary)]'}"
+                  class="px-4 py-1.5 rounded-xl border text-xs font-semibold transition cursor-pointer {appState.wordWrap ? 'border-transparent' : 'border-[var(--border)] text-[var(--text-secondary)]'}"
+                  style={appState.wordWrap ? 'background-color: var(--accent); color: var(--accent-contrast, #ffffff);' : ''}
                 >
                   {appState.wordWrap ? 'Enabled' : 'Disabled'}
                 </button>
+              </div>
+
+              <!-- Tab Behavior -->
+              <div class="p-4 rounded-xl border space-y-3" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
+                <div>
+                  <span class="font-semibold text-xs block" style="color: var(--text-primary);">Tab Behavior</span>
+                </div>
+                <div class="flex items-center justify-between gap-4">
+                  <div class="min-w-0">
+                    <span id="settings-auto-follow-tab-label" class="font-medium text-xs block" style="color: var(--text-primary);">
+                      Automatically Keep Active Tab Visible
+                    </span>
+                    <span id="settings-auto-follow-tab-desc" class="text-[11px] block mt-0.5" style="color: var(--text-tertiary);">
+                      Automatically scroll the tab strip to keep the active note visible.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    data-testid="toggle-auto-follow-tab"
+                    aria-checked={appState.autoFollowActiveTab}
+                    aria-labelledby="settings-auto-follow-tab-label"
+                    aria-describedby="settings-auto-follow-tab-desc"
+                    onclick={() => appState.setAutoFollowActiveTab(!appState.autoFollowActiveTab)}
+                    class="inline-flex items-center gap-2 shrink-0 px-2 py-1 rounded-full border transition cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                    style={appState.autoFollowActiveTab
+                      ? 'background-color: var(--accent); border-color: var(--accent); color: var(--accent-contrast, #ffffff);'
+                      : 'background-color: var(--bg-modal); border-color: var(--border); color: var(--text-primary);'}
+                  >
+                    <span class="text-[11px] font-semibold tracking-wide pl-1">
+                      {appState.autoFollowActiveTab ? 'ON' : 'OFF'}
+                    </span>
+                    <span
+                      class="w-7 h-4 rounded-full p-0.5 flex items-center transition-colors"
+                      style={appState.autoFollowActiveTab
+                        ? 'background-color: color-mix(in srgb, var(--accent-contrast, #ffffff) 28%, transparent); justify-content: flex-end;'
+                        : 'background-color: var(--border); justify-content: flex-start;'}
+                    >
+                      <span
+                        class="w-3 h-3 rounded-full shadow-xs"
+                        style={appState.autoFollowActiveTab
+                          ? 'background-color: var(--accent-contrast, #ffffff);'
+                          : 'background-color: var(--text-secondary);'}
+                      ></span>
+                    </span>
+                  </button>
+                </div>
               </div>
 
               <!-- Live Editor Typography Preview -->
               <div class="p-4 rounded-xl border space-y-2.5" style="border-color: var(--border-subtle); background-color: var(--bg-modal);">
                 <div class="flex items-center justify-between border-b pb-2" style="border-color: var(--border-subtle);">
                   <span class="text-[10px] font-semibold uppercase tracking-wider" style="color: var(--text-tertiary);">Live Typography Specimen</span>
-                  <span class="text-[10px] font-mono opacity-70" style="color: var(--text-secondary);">{appState.fontSize}px / 1.7 line-height</span>
+                  <span class="text-[10px] font-mono opacity-70" style="color: var(--text-secondary);">{appState.fontSize}px / {appState.lineHeight.toFixed(2)}× line / {appState.paragraphSpacing === 0 ? '0' : `${appState.paragraphSpacing.toFixed(2)}em`} para</span>
                 </div>
-                <div class="space-y-2 pt-1" style="font-size: {appState.fontSize}px; line-height: 1.7; color: var(--text-primary);">
-                  <p class="font-bold text-[1.15em] tracking-tight">The Art of Calm Writing</p>
-                  <p style="color: var(--text-secondary);">
-                    Notebox keeps writing portable and tranquil. Notes are stored as standard <strong>Markdown</strong> files with <em>zero proprietary lock-in</em>.
+                <div class="pt-1" style="font-size: {appState.fontSize}px; line-height: {appState.lineHeight}; color: var(--text-primary);">
+                  <p class="font-bold text-[1.15em] tracking-tight" style="margin-bottom: 0.35em;">The Art of Calm Writing</p>
+                  <p style="color: var(--text-secondary); margin-bottom: {appState.paragraphSpacing}em;">
+                    First short paragraph comparing single-Enter spacing directly against Windows Notepad.
                   </p>
-                  <div class="flex items-center gap-2 text-[0.9em] pt-1" style="color: var(--text-secondary);">
+                  <p style="color: var(--text-secondary); margin-bottom: {appState.paragraphSpacing}em;">
+                    Second consecutive paragraph that wraps across lines so you can inspect both <strong>line height</strong> and <em>paragraph spacing</em> live.
+                  </p>
+                  <div class="flex items-center gap-2 text-[0.9em] pt-2" style="color: var(--text-secondary);">
                     <span class="w-3.5 h-3.5 rounded border border-emerald-500 bg-emerald-500/10 text-emerald-600 flex items-center justify-center text-[10px] font-bold">✓</span>
                     <span>Distraction-free floating three-island layout</span>
                   </div>

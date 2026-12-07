@@ -1,7 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { appState } from '$lib/stores/appState.svelte';
-  import { Plus, X, FileText, ChevronLeft, ChevronRight } from '@lucide/svelte';
+  import {
+    computeAutoFollowScrollLeft,
+    isTabFullyVisible,
+  } from '$lib/utils/tabAutoFollow';
+  import { Plus, X, FileText, Lock, ChevronLeft, ChevronRight } from '@lucide/svelte';
 
   let scrollContainer = $state<HTMLDivElement | null>(null);
   let hasOverflow = $state(false);
@@ -17,7 +21,7 @@
   }
 
   function handleTabClick(tabId: string) {
-    appState.setActiveTab(tabId);
+    appState.setActiveTab(tabId, 'tab-click');
   }
 
   function handleTabClose(tabId: string, e: MouseEvent) {
@@ -36,32 +40,255 @@
     }
   }
 
+  const USER_SCROLL_RESTORE_DEBOUNCE_MS = 180;
+  const PROGRAMMATIC_SCROLL_TIMEOUT_MS = 550;
+
+  let settleFollowTimer: ReturnType<typeof setTimeout> | null = null;
+  let userScrollRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+  let programmaticClearTimer: ReturnType<typeof setTimeout> | null = null;
+  let isProgrammaticScroll = false;
+  let programmaticTargetLeft: number | null = null;
+  let isPointerDraggingScroll = false;
+
+  function getTabElement(tabId: string): HTMLElement | undefined {
+    if (!scrollContainer) return undefined;
+    return Array.from(scrollContainer.querySelectorAll<HTMLElement>('[data-tab-id]'))
+      .find((el) => el.dataset.tabId === tabId);
+  }
+
+  function cancelSettleFollow() {
+    if (settleFollowTimer) {
+      clearTimeout(settleFollowTimer);
+      settleFollowTimer = null;
+    }
+  }
+
+  function cancelUserScrollRestore() {
+    if (userScrollRestoreTimer) {
+      clearTimeout(userScrollRestoreTimer);
+      userScrollRestoreTimer = null;
+    }
+  }
+
+  function clearProgrammaticFlag() {
+    if (programmaticClearTimer) {
+      clearTimeout(programmaticClearTimer);
+      programmaticClearTimer = null;
+    }
+    isProgrammaticScroll = false;
+    programmaticTargetLeft = null;
+  }
+
+  function cancelAllScrollTimers() {
+    cancelSettleFollow();
+    cancelUserScrollRestore();
+  }
+
+  function performControlledScroll(
+    targetLeft: number,
+    behavior: ScrollBehavior,
+    targetEl?: HTMLElement,
+  ) {
+    if (!scrollContainer) return;
+    cancelUserScrollRestore();
+    clearProgrammaticFlag();
+    isProgrammaticScroll = true;
+    programmaticTargetLeft = targetLeft;
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' });
+    } else {
+      scrollContainer.scrollTo({ left: targetLeft, behavior });
+    }
+    programmaticClearTimer = setTimeout(
+      () => {
+        clearProgrammaticFlag();
+        checkOverflow();
+      },
+      behavior === 'instant' ? 50 : PROGRAMMATIC_SCROLL_TIMEOUT_MS,
+    );
+  }
+
+  function scheduleUserScrollRestore(delayMs = USER_SCROLL_RESTORE_DEBOUNCE_MS) {
+    cancelUserScrollRestore();
+    if (
+      !appState.autoFollowActiveTab ||
+      !scrollContainer ||
+      !appState.activeTabId ||
+      isPointerDraggingScroll
+    ) {
+      return;
+    }
+    userScrollRestoreTimer = setTimeout(() => {
+      userScrollRestoreTimer = null;
+      if (
+        !scrollContainer ||
+        !appState.autoFollowActiveTab ||
+        isPointerDraggingScroll ||
+        isProgrammaticScroll
+      ) {
+        return;
+      }
+      scrollActiveTabIntoView('smooth', true);
+    }, delayMs);
+  }
+
   function handleWheel(e: WheelEvent) {
     if (!scrollContainer) return;
-    // Support horizontal wheel or standard vertical wheel
+    cancelAllScrollTimers();
+    clearProgrammaticFlag();
+    // Support horizontal wheel/trackpad gesture or standard vertical wheel
     const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
     if (delta !== 0) {
       e.preventDefault();
-      scrollContainer.scrollLeft += delta;
+      scrollContainer.scrollBy({ left: delta, behavior: 'instant' });
       checkOverflow();
+      if (appState.autoFollowActiveTab) {
+        scheduleUserScrollRestore(USER_SCROLL_RESTORE_DEBOUNCE_MS);
+      }
     }
   }
 
   function scrollTabs(direction: 'left' | 'right') {
     if (!scrollContainer) return;
+    cancelAllScrollTimers();
+    clearProgrammaticFlag();
     const offset = direction === 'left' ? -200 : 200;
     scrollContainer.scrollBy({ left: offset, behavior: 'smooth' });
     setTimeout(checkOverflow, 250);
+    if (appState.autoFollowActiveTab) {
+      scheduleUserScrollRestore(320);
+    }
   }
 
-  function scrollActiveTabIntoView(behavior: ScrollBehavior = 'instant') {
+  function scrollActiveTabIntoView(
+    behavior: ScrollBehavior = 'instant',
+    allowSettleRetry = true,
+  ) {
     if (!scrollContainer || !appState.activeTabId) return;
-    const activeEl = Array.from(scrollContainer.querySelectorAll<HTMLElement>('[data-tab-id]'))
-      .find((el) => el.dataset.tabId === appState.activeTabId);
-    if (activeEl) {
-      activeEl.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' });
+    const activeId = appState.activeTabId;
+    const activeEl = getTabElement(activeId);
+    if (!activeEl) {
+      checkOverflow();
+      return;
+    }
+
+    const isFirstTab = activeEl === scrollContainer.firstElementChild;
+    const targetLeft = computeAutoFollowScrollLeft({
+      scrollLeft: scrollContainer.scrollLeft,
+      scrollWidth: scrollContainer.scrollWidth,
+      clientWidth: scrollContainer.clientWidth,
+      containerRect: scrollContainer.getBoundingClientRect(),
+      tabRect: activeEl.getBoundingClientRect(),
+      isFirstTab,
+      canScrollLeft,
+    });
+
+    if (targetLeft === null) {
+      checkOverflow();
+      return;
+    }
+
+    const useNativeScrollIntoView = !isFirstTab && canScrollLeft;
+    performControlledScroll(targetLeft, behavior, useNativeScrollIntoView ? activeEl : undefined);
+
+    if (behavior === 'smooth' && allowSettleRetry && appState.autoFollowActiveTab) {
+      cancelSettleFollow();
+      // Single bounded re-check if mounting/unmounting scroll chevrons shifted width mid-scroll
+      settleFollowTimer = setTimeout(() => {
+        settleFollowTimer = null;
+        if (
+          !scrollContainer ||
+          !appState.autoFollowActiveTab ||
+          appState.activeTabId !== activeId ||
+          isPointerDraggingScroll
+        ) {
+          return;
+        }
+        const el = getTabElement(activeId);
+        if (!el) return;
+        const retryLeft = computeAutoFollowScrollLeft({
+          scrollLeft: scrollContainer.scrollLeft,
+          scrollWidth: scrollContainer.scrollWidth,
+          clientWidth: scrollContainer.clientWidth,
+          containerRect: scrollContainer.getBoundingClientRect(),
+          tabRect: el.getBoundingClientRect(),
+          isFirstTab: el === scrollContainer.firstElementChild,
+          canScrollLeft,
+        });
+        if (retryLeft !== null) {
+          scrollActiveTabIntoView('smooth', false);
+        }
+        checkOverflow();
+      }, 420);
     }
     checkOverflow();
+  }
+
+  function handleScroll() {
+    if (!scrollContainer) return;
+    checkOverflow();
+
+    if (isProgrammaticScroll) {
+      if (
+        programmaticTargetLeft !== null &&
+        Math.abs(scrollContainer.scrollLeft - programmaticTargetLeft) <= 8
+      ) {
+        if (programmaticClearTimer) clearTimeout(programmaticClearTimer);
+        programmaticClearTimer = setTimeout(() => {
+          clearProgrammaticFlag();
+          checkOverflow();
+        }, 80);
+      }
+      return;
+    }
+
+    if (!appState.autoFollowActiveTab) {
+      return;
+    }
+
+    if (isPointerDraggingScroll) {
+      cancelUserScrollRestore();
+      return;
+    }
+
+    const activeId = appState.activeTabId;
+    if (!activeId) return;
+    const activeEl = getTabElement(activeId);
+    if (!activeEl) return;
+
+    if (!isTabFullyVisible(scrollContainer.getBoundingClientRect(), activeEl.getBoundingClientRect())) {
+      scheduleUserScrollRestore(USER_SCROLL_RESTORE_DEBOUNCE_MS);
+    } else {
+      cancelUserScrollRestore();
+    }
+  }
+
+  function handleScrollEnd() {
+    if (!scrollContainer) return;
+    if (isProgrammaticScroll) {
+      clearProgrammaticFlag();
+      checkOverflow();
+      return;
+    }
+    if (!appState.autoFollowActiveTab || isPointerDraggingScroll) {
+      return;
+    }
+    const activeId = appState.activeTabId;
+    if (!activeId) return;
+    const activeEl = getTabElement(activeId);
+    if (
+      activeEl &&
+      !isTabFullyVisible(scrollContainer.getBoundingClientRect(), activeEl.getBoundingClientRect())
+    ) {
+      scheduleUserScrollRestore(80);
+    }
+  }
+
+  function handlePointerDown(e: PointerEvent) {
+    if (!scrollContainer || e.target !== scrollContainer) return;
+    isPointerDraggingScroll = true;
+    cancelAllScrollTimers();
+    clearProgrammaticFlag();
   }
 
   function handleTabKeydown(tabId: string, index: number, e: KeyboardEvent) {
@@ -87,44 +314,97 @@
       }
       const targetTab = tabs[nextIndex];
       if (!targetTab) return;
-      appState.setActiveTab(targetTab.id);
+      appState.setActiveTab(targetTab.id, 'keyboard-arrow');
       requestAnimationFrame(() => {
-        if (!scrollContainer) return;
+        if (!scrollContainer || appState.passwordModalOpen) return;
         const targetEl = Array.from(scrollContainer.querySelectorAll<HTMLElement>('[role="tab"]'))
           .find((el) => el.dataset.tabId === targetTab.id);
-        targetEl?.focus();
+        targetEl?.focus({ preventScroll: true });
       });
     }
   }
 
-  // Scroll active tab into view whenever it changes or tabs are loaded
+  let completedFollowSeq = -1;
+
+  // Keep overflow chevrons accurate whenever tab count changes without touching auto-follow timers
+  $effect(() => {
+    const _tabCount = appState.tabs.length;
+    if (!scrollContainer) return;
+    const overflowTimer = setTimeout(checkOverflow, 30);
+    return () => clearTimeout(overflowTimer);
+  });
+
+  // Scroll active tab into view when auto-follow is enabled and a tab is activated/opened
   $effect(() => {
     const activeId = appState.activeTabId;
-    const _tabCount = appState.tabs.length;
-    if (activeId && scrollContainer) {
-      const timer = setTimeout(() => {
-        scrollActiveTabIntoView('smooth');
+    const seq = appState.tabActivationSeq;
+    const _trigger = appState.tabActivationSource;
+    const autoFollow = appState.autoFollowActiveTab;
+    if (!scrollContainer) return;
+
+    if (!autoFollow) {
+      completedFollowSeq = -1;
+      cancelAllScrollTimers();
+      clearProgrammaticFlag();
+      return;
+    }
+
+    if (activeId && seq !== completedFollowSeq) {
+      const scrollTimer = setTimeout(() => {
+        if (!appState.autoFollowActiveTab || appState.activeTabId !== activeId) return;
+        completedFollowSeq = seq;
+        scrollActiveTabIntoView('smooth', true);
       }, 30);
-      return () => clearTimeout(timer);
+      return () => clearTimeout(scrollTimer);
     }
   });
 
   onMount(() => {
     checkOverflow();
-    if (typeof ResizeObserver === 'undefined' || !scrollContainer) return;
+
+    const handleWindowPointerEnd = () => {
+      if (!isPointerDraggingScroll) return;
+      isPointerDraggingScroll = false;
+      if (appState.autoFollowActiveTab) {
+        scheduleUserScrollRestore(120);
+      }
+    };
+    window.addEventListener('pointerup', handleWindowPointerEnd);
+    window.addEventListener('pointercancel', handleWindowPointerEnd);
+
+    if (typeof ResizeObserver === 'undefined' || !scrollContainer) {
+      return () => {
+        cancelAllScrollTimers();
+        clearProgrammaticFlag();
+        window.removeEventListener('pointerup', handleWindowPointerEnd);
+        window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      };
+    }
+
     let lastWidth = scrollContainer.clientWidth;
     const ro = new ResizeObserver(() => {
       if (!scrollContainer) return;
       const nextWidth = scrollContainer.clientWidth;
-      if (nextWidth !== lastWidth) {
-        lastWidth = nextWidth;
-        scrollActiveTabIntoView('instant');
-      } else {
-        checkOverflow();
+      const widthChanged = nextWidth !== lastWidth;
+      lastWidth = nextWidth;
+      checkOverflow();
+      if (
+        widthChanged &&
+        appState.autoFollowActiveTab &&
+        !isProgrammaticScroll &&
+        !isPointerDraggingScroll
+      ) {
+        scrollActiveTabIntoView('instant', false);
       }
     });
     ro.observe(scrollContainer);
-    return () => ro.disconnect();
+    return () => {
+      cancelAllScrollTimers();
+      clearProgrammaticFlag();
+      window.removeEventListener('pointerup', handleWindowPointerEnd);
+      window.removeEventListener('pointercancel', handleWindowPointerEnd);
+      ro.disconnect();
+    };
   });
 </script>
 
@@ -149,17 +429,22 @@
   <div
     bind:this={scrollContainer}
     role="tablist"
+    tabindex="-1"
     aria-label="Open notes"
     onwheel={handleWheel}
-    onscroll={checkOverflow}
+    onscroll={handleScroll}
+    onscrollend={handleScrollEnd}
+    onpointerdown={handlePointerDown}
     class="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 px-1 py-1 no-scrollbar scroll-smooth"
   >
     {#each appState.tabs as tab, index (tab.id)}
       {@const isActive = appState.activeTabId === tab.id}
+      {@const isLocked = appState.isTabLocked(tab)}
       <div
         role="tab"
         tabindex="0"
         data-tab-id={tab.id}
+        data-locked={isLocked ? 'true' : 'false'}
         aria-selected={isActive}
         onclick={() => handleTabClick(tab.id)}
         onauxclick={(e) => handleAuxClick(tab.id, e)}
@@ -170,11 +455,20 @@
           : 'background-color: transparent; border-color: transparent; color: var(--text-secondary);'}
         title={tab.title || 'Untitled'}
       >
-        <FileText
-          size={13}
-          style="color: {isActive ? 'var(--accent)' : 'var(--text-tertiary)'};"
-          class="shrink-0"
-        />
+        {#if isLocked}
+          <Lock
+            size={12}
+            style="color: {isActive ? 'var(--accent)' : 'var(--text-tertiary)'};"
+            class="shrink-0"
+            aria-label="Locked note"
+          />
+        {:else}
+          <FileText
+            size={13}
+            style="color: {isActive ? 'var(--accent)' : 'var(--text-tertiary)'};"
+            class="shrink-0"
+          />
+        {/if}
         
         <span class="truncate text-[11.5px] flex-1 text-left">{tab.title || 'Untitled'}</span>
 

@@ -14,6 +14,7 @@ import type {
   Tag,
   TabState,
   SessionState,
+  BootstrapPayload,
   SearchResult,
   SortOption,
   ViewMode,
@@ -38,12 +39,34 @@ const SIDEBAR_DEFAULT_WIDTH = 240;
 const NOTELIST_MIN_WIDTH = 240;
 const NOTELIST_MAX_WIDTH = 480;
 const NOTELIST_DEFAULT_WIDTH = 300;
+export const DEFAULT_LINE_HEIGHT = 1.3;
+export const MIN_LINE_HEIGHT = 1.15;
+export const MAX_LINE_HEIGHT = 2.0;
+export const DEFAULT_PARAGRAPH_SPACING = 0;
+export const MIN_PARAGRAPH_SPACING = 0;
+export const MAX_PARAGRAPH_SPACING = 1.25;
 
 function clampSessionWidth(value: unknown, min: number, max: number, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     return fallback;
   }
   return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function clampLineHeight(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_LINE_HEIGHT;
+  }
+  const clamped = Math.max(MIN_LINE_HEIGHT, Math.min(MAX_LINE_HEIGHT, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function clampParagraphSpacing(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_PARAGRAPH_SPACING;
+  }
+  const clamped = Math.max(MIN_PARAGRAPH_SPACING, Math.min(MAX_PARAGRAPH_SPACING, value));
+  return Math.round(clamped * 100) / 100;
 }
 
 export interface CloseFlushResult {
@@ -76,7 +99,11 @@ class AppStore {
   private loadNotesSeq = 0;
   private searchSeq = 0;
   private savingTabIds = $state<Set<string>>(new Set());
+  unlockedNoteIds = $state<Set<string>>(new Set());
   private pendingOpenRequests = new Map<string, Promise<void>>();
+  private inFlightUnlocks = new Map<string, Promise<NoteDetail>>();
+  private pendingRelocks = new Map<string, Promise<void>>();
+  private lockedNoteVersions = new Map<string, number>();
   private latestOpenNoteId: string | null = null;
   private toastTimers = new Map<
     string,
@@ -104,6 +131,8 @@ class AppStore {
   // Tabs & Notepad Session
   tabs = $state<TabState[]>([]);
   activeTabId = $state<string | null>(null);
+  tabActivationSeq = $state<number>(0);
+  tabActivationSource = $state<string>('init');
 
   // UI State
   sidebarWidth = $state<number>(240);
@@ -112,7 +141,10 @@ class AppStore {
   noteListCollapsed = $state<boolean>(false);
   theme = $state<string>('lavender');
   wordWrap = $state<boolean>(true);
+  autoFollowActiveTab = $state<boolean>(true);
   fontSize = $state<number>(15);
+  lineHeight = $state<number>(DEFAULT_LINE_HEIGHT);
+  paragraphSpacing = $state<number>(DEFAULT_PARAGRAPH_SPACING);
   density = $state<'compact' | 'comfortable' | 'spacious'>('comfortable');
   zoomLevel = $state<number>(100);
 
@@ -200,8 +232,39 @@ class AppStore {
     };
   }
 
+  private sanitizeLockedSummary<T extends NoteSummary | NoteDetail>(note: T): NoteSummary {
+    const authenticated = this.unlockedNoteIds.has(note.id);
+    return this.toNoteSummary({
+      ...note,
+      locked: true,
+      preview: authenticated && 'preview' in note ? note.preview : '',
+      tags: authenticated ? [...(note.tags ?? [])] : [],
+    });
+  }
+
+  private scrubLockedNoteFromSnapshots(noteId: string) {
+    const scrub = (list: NoteSummary[]): NoteSummary[] => {
+      let changed = false;
+      const next = list.map((n) => {
+        if (n.id === noteId && (!n.locked || n.preview !== '' || n.tags.length > 0)) {
+          changed = true;
+          return { ...n, locked: true, preview: '', tags: [] };
+        }
+        return n;
+      });
+      return changed ? next : list;
+    };
+    this.notes = scrub(this.notes);
+    this.allNotesSnapshot = scrub(this.allNotesSnapshot);
+    this.trashNotesSnapshot = scrub(this.trashNotesSnapshot);
+  }
+
   upsertNoteRecord(note: NoteSummary | NoteDetail) {
-    this.openNoteRecords = { ...this.openNoteRecords, [note.id]: note };
+    // Never retain plaintext content, preview, or unauthenticated tags in frontend metadata cache for locked notes
+    const safeRecord: NoteSummary | NoteDetail = note.locked
+      ? this.sanitizeLockedSummary(note)
+      : note;
+    this.openNoteRecords = { ...this.openNoteRecords, [note.id]: safeRecord };
   }
 
   removeNoteRecord(noteId: string) {
@@ -211,11 +274,53 @@ class AppStore {
     this.openNoteRecords = next;
   }
 
+  private bumpLockedNoteVersion(noteId: string): number {
+    const next = (this.lockedNoteVersions.get(noteId) ?? 0) + 1;
+    this.lockedNoteVersions.set(noteId, next);
+    return next;
+  }
+
+  private getLockedNoteVersion(noteId: string): number {
+    return this.lockedNoteVersions.get(noteId) ?? 0;
+  }
+
+  private setNoteAuthenticated(noteId: string, authenticated: boolean) {
+    const has = this.unlockedNoteIds.has(noteId);
+    if (authenticated === has) return;
+    const next = new Set(this.unlockedNoteIds);
+    if (authenticated) {
+      next.add(noteId);
+    } else {
+      next.delete(noteId);
+    }
+    this.unlockedNoteIds = next;
+  }
+
+  isNoteLocked(noteId: string | null | undefined): boolean {
+    if (!noteId) return false;
+    return Boolean(this.getNoteRecord(noteId)?.locked);
+  }
+
+  isNoteAuthenticated(noteId: string | null | undefined): boolean {
+    if (!noteId) return true;
+    if (!this.isNoteLocked(noteId)) return true;
+    return this.unlockedNoteIds.has(noteId);
+  }
+
+  isTabLocked(tab: TabState | null | undefined): boolean {
+    return Boolean(tab?.note_id && this.isNoteLocked(tab.note_id));
+  }
+
+  isTabLockedAndUnauthenticated(tab: TabState | null | undefined): boolean {
+    return Boolean(tab?.note_id && this.isNoteLocked(tab.note_id) && !this.unlockedNoteIds.has(tab.note_id));
+  }
+
   getNoteRecord(noteId: string | null | undefined): NoteSummary | NoteDetail | null {
     if (!noteId) return null;
     return (
       this.openNoteRecords[noteId] ??
       this.allNotesSnapshot.find((n) => n.id === noteId) ??
+      this.trashNotesSnapshot.find((n) => n.id === noteId) ??
       this.notes.find((n) => n.id === noteId) ??
       null
     );
@@ -229,6 +334,19 @@ class AppStore {
     this.targetNoteForPassword = note;
     this.passwordModalMode = mode;
     this.passwordModalOpen = true;
+  }
+
+  requestUnlockForNote(note: NoteSummary | NoteDetail) {
+    // Deduplicate repeated prompts or active in-flight unlock operations for the same note
+    if (this.inFlightUnlocks.has(note.id)) return;
+    if (
+      this.passwordModalOpen &&
+      this.passwordModalMode === 'unlock' &&
+      this.targetNoteForPassword?.id === note.id
+    ) {
+      return;
+    }
+    this.openPasswordModalForNote(this.sanitizeLockedSummary(note), 'unlock');
   }
 
   closePasswordModal() {
@@ -384,6 +502,11 @@ class AppStore {
     }
   }
 
+  private recordTabActivation(source: string) {
+    this.tabActivationSource = source;
+    this.tabActivationSeq += 1;
+  }
+
   private clearAutoSaveTimer(tabId?: string) {
     if (tabId !== undefined) {
       const timer = autoSaveTimers.get(tabId);
@@ -426,7 +549,9 @@ class AppStore {
       const fresh = byId.get(noteId);
       if (fresh) {
         if (!nextRecords) nextRecords = { ...this.openNoteRecords };
-        nextRecords[noteId] = fresh;
+        nextRecords[noteId] = fresh.locked
+          ? this.sanitizeLockedSummary(fresh)
+          : fresh;
       }
     }
     if (nextRecords) {
@@ -508,32 +633,91 @@ class AppStore {
     }
   }
 
+  private filterNotesFromSnapshots(allNotes: NoteSummary[], trashNotes: NoteSummary[]): NoteSummary[] {
+    if (this.selectedSmartFolder === 'trash') {
+      return trashNotes;
+    }
+    let filtered = allNotes;
+    if (this.selectedSmartFolder === 'pinned') {
+      filtered = filtered.filter((n) => n.pinned);
+    } else if (this.selectedSmartFolder === 'checklist') {
+      filtered = filtered.filter((n) => n.has_checklist);
+    }
+    if (this.selectedFolderId) {
+      filtered = filtered.filter((n) => n.folder_id === this.selectedFolderId);
+    }
+    if (this.selectedTag) {
+      const targetTag = this.selectedTag.toLowerCase();
+      filtered = filtered.filter(
+        (n) =>
+          (!n.locked || this.unlockedNoteIds.has(n.id)) &&
+          n.tags?.some((t) => t.toLowerCase() === targetTag),
+      );
+    }
+    return filtered;
+  }
+
+  private applyVaultSnapshots(allNotes: NoteSummary[], trashNotes: NoteSummary[]) {
+    this.allNotesSnapshot = allNotes;
+    this.hasAllNotesSnapshot = true;
+    this.trashNotesSnapshot = trashNotes;
+    this.hasVaultNoteIndex = true;
+    this.allCount = allNotes.length;
+    this.pinnedCount = allNotes.filter((n) => n.pinned).length;
+    this.checklistCount = allNotes.filter((n) => n.has_checklist).length;
+    this.trashCount = trashNotes.length;
+    this.syncOpenNoteRecordsFromLists(allNotes, trashNotes, this.notes);
+  }
+
   async init() {
     this.dbConnected = false;
-    try {
-      this.vaultPath = await sessionService.getVaultPath();
-    } catch (e) {
-      console.warn('Could not get vault path:', e);
-      this.vaultPath = '';
-    }
-
-    await this.loadFolders();
-    await this.loadTags();
-    await this.loadSmartFolders();
-
+    this.unlockedNoteIds = new Set();
     let savedSession: SessionState | null = null;
+    let bootstrap: BootstrapPayload | null = null;
+
     try {
-      savedSession = await sessionService.getSession();
+      bootstrap = await sessionService.bootstrapApp();
     } catch (e) {
-      console.warn('Failed to load session:', e);
-      this.pushToast({
-        type: 'warning',
-        message: 'Could not restore previous session.',
-        detail: formatErrorDetail(e),
-      });
+      console.warn('Batched bootstrap failed, falling back to individual startup calls:', e);
+      bootstrap = null;
     }
 
-    // Apply startup view, filters, density, zoom, sort, and theme BEFORE initial loadNotes()
+    if (bootstrap) {
+      this.vaultPath = bootstrap.vault_path || '';
+      this.folders = bootstrap.folders || [];
+      this.tags = bootstrap.tags || [];
+      savedSession = bootstrap.session;
+      if (bootstrap.session_error) {
+        console.warn('Failed to load session:', bootstrap.session_error);
+        this.pushToast({
+          type: 'warning',
+          message: 'Could not restore previous session.',
+          detail: bootstrap.session_error,
+        });
+      }
+    } else {
+      const [vaultPathResult, , , sessionResult] = await Promise.all([
+        sessionService.getVaultPath().catch((e) => {
+          console.warn('Could not get vault path:', e);
+          return '';
+        }),
+        this.loadFolders(),
+        this.loadTags(),
+        sessionService.getSession().catch((e) => {
+          console.warn('Failed to load session:', e);
+          this.pushToast({
+            type: 'warning',
+            message: 'Could not restore previous session.',
+            detail: formatErrorDetail(e),
+          });
+          return null;
+        }),
+      ]);
+      this.vaultPath = vaultPathResult;
+      savedSession = sessionResult;
+    }
+
+    // Apply startup view, filters, density, zoom, sort, and theme BEFORE initial note view hydration
     if (savedSession && savedSession.tabs && savedSession.tabs.length > 0) {
       this.sidebarWidth = clampSessionWidth(
         savedSession.sidebar_width,
@@ -570,7 +754,10 @@ class AppStore {
       this.theme = savedSession.theme || 'lavender';
       this.viewMode = savedSession.view_mode || 'list';
       this.wordWrap = savedSession.word_wrap !== false;
+      this.autoFollowActiveTab = savedSession.auto_follow_active_tab !== false;
       this.fontSize = savedSession.font_size || 15;
+      this.lineHeight = clampLineHeight(savedSession.line_height);
+      this.paragraphSpacing = clampParagraphSpacing(savedSession.paragraph_spacing);
       this.density = savedSession.density === 'compact' || savedSession.density === 'spacious' ? savedSession.density : 'comfortable';
       this.sortBy = savedSession.sort_by === 'created' || savedSession.sort_by === 'title' || savedSession.sort_by === 'updated' ? savedSession.sort_by : 'updated';
       this.zoomLevel = typeof savedSession.zoom_level === 'number' && Number.isFinite(savedSession.zoom_level) ? clampZoom(savedSession.zoom_level) : 100;
@@ -610,17 +797,37 @@ class AppStore {
       this.theme = savedSession.theme || 'lavender';
       this.viewMode = savedSession.view_mode || 'list';
       this.wordWrap = savedSession.word_wrap !== false;
+      this.autoFollowActiveTab = savedSession.auto_follow_active_tab !== false;
       this.fontSize = savedSession.font_size || 15;
+      this.lineHeight = clampLineHeight(savedSession.line_height);
+      this.paragraphSpacing = clampParagraphSpacing(savedSession.paragraph_spacing);
       this.density = savedSession.density === 'compact' || savedSession.density === 'spacious' ? savedSession.density : 'comfortable';
       this.sortBy = savedSession.sort_by === 'created' || savedSession.sort_by === 'title' || savedSession.sort_by === 'updated' ? savedSession.sort_by : 'updated';
       this.zoomLevel = typeof savedSession.zoom_level === 'number' && Number.isFinite(savedSession.zoom_level) ? clampZoom(savedSession.zoom_level) : 100;
     }
 
+    if (
+      bootstrap &&
+      this.selectedTag &&
+      !this.tags.some((t) => t.name.toLowerCase() === this.selectedTag!.toLowerCase())
+    ) {
+      this.selectedTag = null;
+      this.selectedSmartFolder = 'all';
+    }
+
     this.applyTheme(this.theme);
     this.applyDensity(this.density);
 
-    const notesLoaded = await this.loadNotes();
-    this.dbConnected = this.vaultPath.trim().length > 0 && notesLoaded;
+    if (bootstrap) {
+      const allNotes = bootstrap.all_notes || [];
+      const trashNotes = bootstrap.trash_notes || [];
+      this.notes = this.filterNotesFromSnapshots(allNotes, trashNotes);
+      this.applyVaultSnapshots(allNotes, trashNotes);
+      this.dbConnected = this.vaultPath.trim().length > 0;
+    } else {
+      const notesLoaded = await this.loadNotes(false);
+      this.dbConnected = this.vaultPath.trim().length > 0 && notesLoaded;
+    }
 
     // Restore tabs after vault note index is loaded so purged & locked tabs are handled safely
     let restored = false;
@@ -636,7 +843,7 @@ class AppStore {
         .filter((t) => {
           if (!t || typeof t !== 'object') return false;
           if (t.note_id === null) return true;
-          if (this.hasVaultNoteIndex && !existingById.has(t.note_id)) return false;
+          if (!this.hasVaultNoteIndex || !existingById.has(t.note_id)) return false;
           const matched = existingById.get(t.note_id);
           if (matched?.locked) {
             if (savedSession?.active_tab_id === t.id) {
@@ -658,6 +865,9 @@ class AppStore {
         savedSession.active_tab_id !== null &&
         validTabs.some((t) => t.id === savedSession.active_tab_id);
       this.activeTabId = hasValidActive ? savedSession.active_tab_id : (validTabs[0]?.id ?? null);
+      if (this.activeTabId) {
+        this.recordTabActivation('session-restore');
+      }
 
       if (validTabs.length > 0) {
         const restoredRecords: Record<string, NoteSummary | NoteDetail> = {};
@@ -675,14 +885,32 @@ class AppStore {
     if (!restored || this.tabs.length === 0) {
       const firstOpenable = this.notes.find((n) => !n.locked) ?? this.notes[0];
       if (firstOpenable) {
-        await this.openNoteInTab(firstOpenable.id);
+        const preloaded = bootstrap?.initial_note;
+        if (preloaded && preloaded.id === firstOpenable.id && !preloaded.locked) {
+          this.upsertNoteRecord(preloaded);
+          const newTab: TabState = {
+            id: 'tab-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+            note_id: preloaded.id,
+            title: preloaded.title,
+            content: preloaded.content,
+            is_dirty: false,
+            cursor_line: 1,
+            cursor_ch: 1,
+            scroll_top: 0,
+          };
+          this.tabs = [newTab];
+          this.activeTabId = newTab.id;
+          this.recordTabActivation('initial-note');
+        } else {
+          await this.openNoteInTab(firstOpenable.id);
+        }
       } else {
         this.createScratchTab('Scratchpad');
       }
     }
 
     if (lockedPromptTarget) {
-      this.openPasswordModalForNote(lockedPromptTarget, 'unlock');
+      this.requestUnlockForNote(lockedPromptTarget);
     }
 
     this.syncSaveStatus();
@@ -704,7 +932,14 @@ class AppStore {
     this.theme = resolved;
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.removeAttribute?.('data-theme-pending');
+      document.documentElement.style?.removeProperty('background-color');
     }
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+        window.localStorage.setItem('notebox:theme', resolved);
+      }
+    } catch {}
   }
 
   applyDensity(density: string) {
@@ -714,10 +949,30 @@ class AppStore {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-density', resolved);
     }
+    try {
+      if (typeof window !== 'undefined' && typeof window.localStorage?.setItem === 'function') {
+        window.localStorage.setItem('notebox:density', resolved);
+      }
+    } catch {}
   }
 
   setDensity(density: 'compact' | 'comfortable' | 'spacious') {
     this.applyDensity(density);
+    this.scheduleSessionSave();
+  }
+
+  setLineHeight(value: number) {
+    this.lineHeight = clampLineHeight(value);
+    this.scheduleSessionSave();
+  }
+
+  setParagraphSpacing(value: number) {
+    this.paragraphSpacing = clampParagraphSpacing(value);
+    this.scheduleSessionSave();
+  }
+
+  setAutoFollowActiveTab(enabled: boolean) {
+    this.autoFollowActiveTab = Boolean(enabled);
     this.scheduleSessionSave();
   }
 
@@ -777,28 +1032,24 @@ class AppStore {
     }
   }
 
-  async loadCounts() {
+  async loadCounts(
+    preloadedAll?: NoteSummary[] | null,
+    preloadedTrash?: NoteSummary[] | null,
+    refreshTags: boolean = true,
+  ) {
     try {
-      const all = await noteService.getNotes(null, null, 'all');
-      this.allCount = all.length;
-      this.allNotesSnapshot = all;
-      this.hasAllNotesSnapshot = true;
-      const pinned = await noteService.getNotes(null, null, 'pinned');
-      this.pinnedCount = pinned.length;
-      const check = await noteService.getNotes(null, null, 'checklist');
-      this.checklistCount = check.length;
-      const trash = await noteService.getNotes(null, null, 'trash');
-      this.trashCount = trash.length;
-      this.trashNotesSnapshot = trash;
-      this.hasVaultNoteIndex = true;
-      this.syncOpenNoteRecordsFromLists(all, trash, this.notes);
-      await this.loadTags();
+      const [all, trash] = await Promise.all([
+        preloadedAll ? Promise.resolve(preloadedAll) : noteService.getNotes(null, null, 'all'),
+        preloadedTrash ? Promise.resolve(preloadedTrash) : noteService.getNotes(null, null, 'trash'),
+        refreshTags ? this.loadTags() : Promise.resolve(),
+      ]);
+      this.applyVaultSnapshots(all, trash);
     } catch (e) {
       console.warn('Failed to load counts:', e);
     }
   }
 
-  async loadNotes(): Promise<boolean> {
+  async loadNotes(refreshTags: boolean = true): Promise<boolean> {
     const seq = ++this.loadNotesSeq;
     try {
       const fid = this.selectedFolderId;
@@ -807,7 +1058,13 @@ class AppStore {
       const loaded = await noteService.getNotes(fid, tag, filterType, this.sortBy);
       if (seq !== this.loadNotesSeq) return true;
       this.notes = loaded;
-      await this.loadCounts();
+      const isAllQuery = fid === null && tag === null && (filterType === 'all' || filterType === null);
+      const isTrashQuery = filterType === 'trash';
+      await this.loadCounts(
+        isAllQuery ? loaded : null,
+        isTrashQuery ? loaded : null,
+        refreshTags,
+      );
       return true;
     } catch (e) {
       console.error('Failed to load notes:', e);
@@ -950,18 +1207,125 @@ class AppStore {
     };
     this.tabs.push(newTab);
     this.activeTabId = newTab.id;
+    this.recordTabActivation('new-tab');
     this.resetFormatting();
     this.syncSaveStatus();
     this.scheduleSessionSave();
+  }
+
+  private relockNoteSession(
+    noteId: string,
+    options?: { closeTabs?: boolean; skipFlush?: boolean },
+  ): Promise<void> {
+    const version = this.bumpLockedNoteVersion(noteId);
+    const wasAuthenticated = this.unlockedNoteIds.has(noteId);
+    const matchingTabs = this.tabs.filter((t) => t.note_id === noteId);
+    const matchingTabIds = matchingTabs.map((t) => t.id);
+    const flushPromises: Promise<boolean>[] = [];
+
+    for (const t of matchingTabs) {
+      this.clearAutoSaveTimer(t.id);
+      if (!options?.skipFlush && wasAuthenticated && t.is_dirty && !this.isEmptyScratchTab(t)) {
+        const detachedSnapshot: TabState = { ...t };
+        flushPromises.push(this.saveTab(t.id, detachedSnapshot));
+      }
+      // Immediately scrub cached plaintext from frontend tab state
+      t.content = '';
+      t.is_dirty = false;
+    }
+
+    // Immediately revoke frontend authentication and scrub metadata/undo caches
+    this.setNoteAuthenticated(noteId, false);
+    this.scrubLockedNoteFromSnapshots(noteId);
+    const existingRecord = this.openNoteRecords[noteId];
+    if (existingRecord) {
+      this.upsertNoteRecord(this.sanitizeLockedSummary(existingRecord));
+    }
+    if (this.lastSoftDeletedNote?.noteId === noteId && this.lastSoftDeletedNote.tabSnapshot) {
+      this.lastSoftDeletedNote = {
+        ...this.lastSoftDeletedNote,
+        tabSnapshot: {
+          ...this.lastSoftDeletedNote.tabSnapshot,
+          content: '',
+          is_dirty: false,
+        },
+      };
+    }
+
+    if (options?.closeTabs && matchingTabIds.length > 0) {
+      this.removeTabsByIds(matchingTabIds);
+    }
+
+    const prevRelock = this.pendingRelocks.get(noteId);
+    const relockPromise = (async () => {
+      if (prevRelock) {
+        await prevRelock.catch(() => {});
+      }
+      if (flushPromises.length > 0) {
+        await Promise.allSettled(flushPromises);
+      }
+      for (const tid of matchingTabIds) {
+        const inFlight = inFlightSaves.get(tid);
+        if (inFlight) {
+          await inFlight.catch(() => {});
+        }
+      }
+      if (this.getLockedNoteVersion(noteId) === version) {
+        try {
+          await noteService.relockNote(noteId);
+          await this.loadTags();
+          if (
+            this.selectedTag &&
+            !this.tags.some((t) => t.name.toLowerCase() === this.selectedTag!.toLowerCase())
+          ) {
+            this.selectedTag = null;
+            this.selectedSmartFolder = 'all';
+            await this.loadNotes(false);
+          }
+        } catch (err) {
+          console.warn('Failed to revoke backend unlock key:', err);
+        }
+      }
+    })();
+
+    this.pendingRelocks.set(noteId, relockPromise);
+    void relockPromise.finally(() => {
+      if (this.pendingRelocks.get(noteId) === relockPromise) {
+        this.pendingRelocks.delete(noteId);
+      }
+    });
+
+    return relockPromise;
   }
 
   private flushOutgoingTab(outgoingTabId: string | null) {
     if (!outgoingTabId) return;
     this.clearAutoSaveTimer(outgoingTabId);
     const outgoing = this.tabs.find((t) => t.id === outgoingTabId);
-    if (outgoing && outgoing.is_dirty && !this.isEmptyScratchTab(outgoing)) {
+    if (!outgoing) return;
+    if (outgoing.note_id && this.isNoteLocked(outgoing.note_id)) {
+      void this.relockNoteSession(outgoing.note_id, { closeTabs: false });
+      return;
+    }
+    if (outgoing.is_dirty && !this.isEmptyScratchTab(outgoing)) {
       void this.saveTab(outgoing.id);
     }
+  }
+
+  private findSafeNextActiveTabId(preferredIndex: number): string | null {
+    if (this.tabs.length === 0) return null;
+    const start = Math.min(Math.max(0, preferredIndex), this.tabs.length - 1);
+    for (let offset = 0; offset < this.tabs.length; offset++) {
+      const right = start + offset;
+      if (right < this.tabs.length && !this.isTabLockedAndUnauthenticated(this.tabs[right])) {
+        return this.tabs[right].id;
+      }
+      const left = start - offset;
+      if (offset > 0 && left >= 0 && !this.isTabLockedAndUnauthenticated(this.tabs[left])) {
+        return this.tabs[left].id;
+      }
+    }
+    return null;
   }
 
   private removeTabsByIds(tabIds: string[]) {
@@ -988,8 +1352,10 @@ class AppStore {
 
     if (activeWasClosed) {
       if (this.tabs.length > 0) {
-        const nextIndex = Math.min(Math.max(0, prevActiveIndex), this.tabs.length - 1);
-        this.activeTabId = this.tabs[nextIndex].id;
+        this.activeTabId = this.findSafeNextActiveTabId(prevActiveIndex);
+        if (this.activeTabId) {
+          this.recordTabActivation('close-fallback');
+        }
       } else {
         this.activeTabId = null;
         this.createScratchTab('Scratchpad');
@@ -1002,6 +1368,9 @@ class AppStore {
 
   openUnlockedNoteTab(noteDetail: NoteDetail) {
     this.upsertNoteRecord(noteDetail);
+    if (noteDetail.locked) {
+      this.setNoteAuthenticated(noteDetail.id, true);
+    }
     const existing = this.tabs.find((t) => t.note_id === noteDetail.id);
     if (existing) {
       if (this.activeTabId && this.activeTabId !== existing.id) {
@@ -1028,6 +1397,7 @@ class AppStore {
       this.tabs.push(newTab);
       this.activeTabId = newTab.id;
     }
+    this.recordTabActivation('unlock-open');
     this.syncSaveStatus();
     this.scheduleSessionSave();
   }
@@ -1038,20 +1408,27 @@ class AppStore {
   ) {
     this.latestOpenNoteId = noteId;
 
+    // Enforce locked-note authentication BEFORE activating any existing tab or fetching content
+    const knownBefore = this.getNoteRecord(noteId);
+    if (knownBefore?.locked && !this.isNoteAuthenticated(noteId)) {
+      const lockedTab = this.tabs.find((t) => t.note_id === noteId);
+      if (lockedTab) {
+        lockedTab.content = '';
+        lockedTab.is_dirty = false;
+      }
+      this.requestUnlockForNote(this.toNoteSummary(knownBefore));
+      return;
+    }
+
     // Check if tab already exists for this note
     const existing = this.tabs.find((t) => t.note_id === noteId);
     if (existing) {
-      const known = this.getNoteRecord(noteId);
-      if (known?.locked && existing.content.startsWith('[LOCKED NOTE]')) {
-        this.openPasswordModalForNote(this.toNoteSummary(known), 'unlock');
-        return;
-      }
       if (initialViewport) {
         if (initialViewport.cursor_line !== undefined) existing.cursor_line = initialViewport.cursor_line;
         if (initialViewport.cursor_ch !== undefined) existing.cursor_ch = initialViewport.cursor_ch;
         if (initialViewport.scroll_top !== undefined) existing.scroll_top = initialViewport.scroll_top;
       }
-      this.setActiveTab(existing.id);
+      this.setActiveTab(existing.id, 'notelist-open');
       return;
     }
 
@@ -1061,19 +1438,24 @@ class AppStore {
       if (this.latestOpenNoteId === noteId) {
         const opened = this.tabs.find((t) => t.note_id === noteId);
         if (opened) {
-          this.setActiveTab(opened.id);
+          this.setActiveTab(opened.id, 'notelist-open');
         }
       }
       return;
     }
 
+    const startVersion = this.getLockedNoteVersion(noteId);
     const openPromise = (async () => {
       try {
         const note = await noteService.readNote(noteId);
-        if (note.locked && note.content.startsWith('[LOCKED NOTE]')) {
+        // Abort if this note was locked or relocked while readNote was in flight
+        if (this.getLockedNoteVersion(noteId) !== startVersion) {
+          return;
+        }
+        if (note.locked && !this.unlockedNoteIds.has(note.id)) {
           this.upsertNoteRecord(note);
           if (this.latestOpenNoteId === noteId) {
-            this.openPasswordModalForNote(this.toNoteSummary(note), 'unlock');
+            this.requestUnlockForNote(this.toNoteSummary(note));
           }
           return;
         }
@@ -1084,7 +1466,7 @@ class AppStore {
         const postAwaitExisting = this.tabs.find((t) => t.note_id === noteId);
         if (postAwaitExisting) {
           if (this.latestOpenNoteId === noteId) {
-            this.setActiveTab(postAwaitExisting.id);
+            this.setActiveTab(postAwaitExisting.id, 'notelist-open');
           }
           return;
         }
@@ -1104,6 +1486,7 @@ class AppStore {
           this.flushOutgoingTab(this.activeTabId);
           this.tabs.push(newTab);
           this.activeTabId = newTab.id;
+          this.recordTabActivation('notelist-new-tab');
           this.syncSaveStatus();
           this.scheduleSessionSave();
         } else {
@@ -1135,6 +1518,11 @@ class AppStore {
     if (index === -1) return;
 
     const closingTab = this.tabs[index];
+    if (closingTab.note_id && this.isNoteLocked(closingTab.note_id)) {
+      await this.relockNoteSession(closingTab.note_id, { closeTabs: true });
+      return;
+    }
+
     this.clearAutoSaveTimer(tabId);
     const shouldFlush = closingTab.is_dirty && !this.isEmptyScratchTab(closingTab);
 
@@ -1145,29 +1533,58 @@ class AppStore {
     }
   }
 
-  setActiveTab(tabId: string) {
+  setActiveTab(tabId: string, source: string = 'tab-select') {
     const target = this.tabs.find((t) => t.id === tabId);
     if (!target) return;
-    if (this.activeTabId !== tabId) {
+    if (this.isTabLockedAndUnauthenticated(target)) {
+      // Security boundary: existing tabs must never bypass locked-note authentication
+      target.content = '';
+      target.is_dirty = false;
+      const record = this.getNoteRecord(target.note_id);
+      const summary: NoteSummary = record
+        ? this.toNoteSummary({ ...record, locked: true, preview: '' })
+        : {
+            id: target.note_id!,
+            title: target.title || 'Untitled Note',
+            folder_id: null,
+            folder_name: null,
+            file_path: '',
+            created_at: '',
+            updated_at: '',
+            pinned: false,
+            locked: true,
+            is_trash: false,
+            has_checklist: false,
+            preview: '',
+            word_count: 0,
+            char_count: 0,
+            tags: [],
+          };
+      this.requestUnlockForNote(summary);
+      return;
+    }
+    const changed = this.activeTabId !== tabId;
+    if (changed) {
       this.flushOutgoingTab(this.activeTabId);
       this.activeTabId = tabId;
       this.syncSaveStatus();
       this.scheduleSessionSave();
     }
+    this.recordTabActivation(source);
   }
 
   nextTab() {
     if (this.tabs.length <= 1) return;
     const currentIndex = this.tabs.findIndex((t) => t.id === this.activeTabId);
     const nextIndex = (currentIndex + 1) % this.tabs.length;
-    this.setActiveTab(this.tabs[nextIndex].id);
+    this.setActiveTab(this.tabs[nextIndex].id, 'keyboard-cycle');
   }
 
   prevTab() {
     if (this.tabs.length <= 1) return;
     const currentIndex = this.tabs.findIndex((t) => t.id === this.activeTabId);
     const prevIndex = (currentIndex - 1 + this.tabs.length) % this.tabs.length;
-    this.setActiveTab(this.tabs[prevIndex].id);
+    this.setActiveTab(this.tabs[prevIndex].id, 'keyboard-cycle');
   }
 
   updateTabViewport(tabId: string, viewport: { scroll_top?: number; cursor_line?: number; cursor_ch?: number }) {
@@ -1205,6 +1622,7 @@ class AppStore {
   updateActiveNoteTitle(newTitle: string) {
     const tab = this.activeTab;
     if (!tab) return;
+    if (this.isTabLockedAndUnauthenticated(tab)) return;
     if (tab.title === newTitle) return;
 
     tab.title = newTitle;
@@ -1236,6 +1654,7 @@ class AppStore {
   updateTabContent(content: string, newTitle?: string) {
     const tab = this.activeTab;
     if (!tab) return;
+    if (this.isTabLockedAndUnauthenticated(tab)) return;
 
     // Guard: ignore if content and title have not changed
     if (tab.content === content && (!newTitle || tab.title === newTitle)) {
@@ -1300,43 +1719,115 @@ class AppStore {
   }
 
   closeTabsForLockedNote(noteId: string) {
-    const matchingIds = this.tabs.filter((t) => t.note_id === noteId).map((t) => t.id);
+    this.bumpLockedNoteVersion(noteId);
+    this.setNoteAuthenticated(noteId, false);
+    const matchingTabs = this.tabs.filter((t) => t.note_id === noteId);
+    for (const t of matchingTabs) {
+      t.content = '';
+      t.is_dirty = false;
+    }
+    const matchingIds = matchingTabs.map((t) => t.id);
     if (matchingIds.length > 0) {
       this.removeTabsByIds(matchingIds);
     }
     const existing = this.openNoteRecords[noteId];
+    this.scrubLockedNoteFromSnapshots(noteId);
     if (existing) {
-      this.upsertNoteRecord({
-        ...existing,
-        locked: true,
-        ...('preview' in existing ? { preview: '' } : {}),
-      });
+      this.upsertNoteRecord(this.sanitizeLockedSummary(existing));
+    }
+    if (this.lastSoftDeletedNote?.noteId === noteId && this.lastSoftDeletedNote.tabSnapshot) {
+      this.lastSoftDeletedNote = {
+        ...this.lastSoftDeletedNote,
+        tabSnapshot: {
+          ...this.lastSoftDeletedNote.tabSnapshot,
+          content: '',
+          is_dirty: false,
+        },
+      };
     }
     this.scheduleSessionSave();
   }
 
   async lockNote(noteId: string, password: string): Promise<void> {
+    this.bumpLockedNoteVersion(noteId);
     const matchingTabs = this.tabs.filter((t) => t.note_id === noteId);
     for (const t of matchingTabs) {
       this.clearAutoSaveTimer(t.id);
       if (t.is_dirty && !this.isEmptyScratchTab(t)) {
-        await this.saveTab(t.id);
+        const saved = await this.saveTab(t.id);
+        if (!saved) {
+          throw new Error('Failed to save pending edits before locking note.');
+        }
+      }
+      const inFlight = inFlightSaves.get(t.id);
+      if (inFlight) {
+        await inFlight;
       }
     }
     await noteService.lockNote(noteId, password);
     this.closeTabsForLockedNote(noteId);
+    await this.persistSession();
     await this.loadNotes();
   }
 
   async unlockNote(noteId: string, password: string): Promise<NoteDetail> {
-    const detail = await noteService.unlockNote(noteId, password);
-    this.openUnlockedNoteTab(detail);
-    return detail;
+    const existingUnlock = this.inFlightUnlocks.get(noteId);
+    if (existingUnlock) {
+      return existingUnlock;
+    }
+
+    const unlockPromise = (async () => {
+      const pendingRelock = this.pendingRelocks.get(noteId);
+      if (pendingRelock) {
+        await pendingRelock.catch(() => {});
+      }
+      const detail = await noteService.unlockNote(noteId, password);
+      this.bumpLockedNoteVersion(noteId);
+      this.setNoteAuthenticated(noteId, true);
+      const restoredTags = [...(detail.tags ?? [])];
+      const restoreTags = (list: NoteSummary[]): NoteSummary[] =>
+        list.map((n) => (n.id === noteId ? { ...n, tags: restoredTags } : n));
+      this.notes = restoreTags(this.notes);
+      this.allNotesSnapshot = restoreTags(this.allNotesSnapshot);
+      this.trashNotesSnapshot = restoreTags(this.trashNotesSnapshot);
+      this.openUnlockedNoteTab(detail);
+      await this.loadTags();
+      return detail;
+    })();
+
+    this.inFlightUnlocks.set(noteId, unlockPromise);
+    try {
+      return await unlockPromise;
+    } finally {
+      if (this.inFlightUnlocks.get(noteId) === unlockPromise) {
+        this.inFlightUnlocks.delete(noteId);
+      }
+    }
   }
 
   async removeNoteLock(noteId: string, password: string): Promise<void> {
+    const matchingTabs = this.tabs.filter((t) => t.note_id === noteId);
+    for (const t of matchingTabs) {
+      this.clearAutoSaveTimer(t.id);
+      if (t.is_dirty && !this.isEmptyScratchTab(t)) {
+        const saved = await this.saveTab(t.id);
+        if (!saved) {
+          throw new Error('Failed to save pending edits before removing password lock.');
+        }
+      }
+      const inFlight = inFlightSaves.get(t.id);
+      if (inFlight) {
+        await inFlight;
+      }
+    }
     await noteService.removeNoteLock(noteId, password);
+    const existingRecord = this.openNoteRecords[noteId];
+    if (existingRecord) {
+      this.upsertNoteRecord({ ...existingRecord, locked: false });
+    }
     await this.loadNotes();
+    this.bumpLockedNoteVersion(noteId);
+    this.setNoteAuthenticated(noteId, false);
     const existing = this.tabs.find((t) => t.note_id === noteId);
     if (existing) {
       const noteDetail = await noteService.readNote(noteId);
@@ -1496,7 +1987,14 @@ class AppStore {
           }
         }
         const known = this.getNoteRecord(noteId);
-        const tabSnapshot = matchingTabs[0] ? { ...matchingTabs[0], is_dirty: false } : null;
+        const isLockedNote = Boolean(known?.locked);
+        const tabSnapshot = matchingTabs[0]
+          ? {
+              ...matchingTabs[0],
+              content: isLockedNote ? '' : matchingTabs[0].content,
+              is_dirty: false,
+            }
+          : null;
         undoMeta = {
           noteId,
           title: known?.title ?? tabSnapshot?.title ?? 'Untitled Note',
@@ -1511,6 +2009,8 @@ class AppStore {
       }
 
       await noteService.deleteNote(noteId, permanent);
+      this.bumpLockedNoteVersion(noteId);
+      this.setNoteAuthenticated(noteId, false);
       this.removeTabsByIds(matchingTabs.map((t) => t.id));
       this.removeNoteRecord(noteId);
 
@@ -1722,7 +2222,10 @@ class AppStore {
       theme: this.theme,
       view_mode: this.viewMode,
       word_wrap: this.wordWrap,
+      auto_follow_active_tab: this.autoFollowActiveTab,
       font_size: this.fontSize,
+      line_height: this.lineHeight,
+      paragraph_spacing: this.paragraphSpacing,
       density: this.density,
       zoom_level: this.zoomLevel,
       sort_by: this.sortBy,

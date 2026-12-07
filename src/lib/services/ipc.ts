@@ -6,6 +6,7 @@ import type {
   SmartFolder,
   Tag,
   SessionState,
+  BootstrapPayload,
   SearchResult,
   SortOption,
 } from '../types';
@@ -211,6 +212,10 @@ export const noteService = {
     return safeInvoke('unlock_note', { id, password });
   },
 
+  relockNote: async (id: string): Promise<void> => {
+    return safeInvoke('relock_note', { id });
+  },
+
   removeNoteLock: async (id: string, password: string): Promise<void> => {
     return safeInvoke('remove_note_lock', { id, password });
   },
@@ -392,6 +397,13 @@ export const imageService = {
 };
 
 export const sessionService = {
+  bootstrapApp: async (): Promise<BootstrapPayload | null> => {
+    if (!isTauriRuntime()) {
+      return null;
+    }
+    return safeInvoke<BootstrapPayload>('bootstrap_app');
+  },
+
   getSession: async (): Promise<SessionState | null> => {
     return safeInvoke('get_session', undefined, null);
   },
@@ -406,6 +418,10 @@ export const sessionService = {
 };
 
 export const windowLifecycleService = {
+  showMainWindow: async (): Promise<boolean> => {
+    return safeInvoke('show_main_window', undefined, false);
+  },
+
   ackCloseFlush: async (epoch?: number | null): Promise<boolean> => {
     return safeInvoke('ack_close_flush', { epoch: epoch ?? null }, true);
   },

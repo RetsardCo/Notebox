@@ -36,8 +36,14 @@ pub struct SessionState {
     pub view_mode: String,
     #[serde(default = "default_word_wrap")]
     pub word_wrap: bool,
+    #[serde(default = "default_true")]
+    pub auto_follow_active_tab: bool,
     #[serde(default = "default_font_size")]
     pub font_size: u32,
+    #[serde(default = "default_line_height")]
+    pub line_height: f64,
+    #[serde(default = "default_paragraph_spacing")]
+    pub paragraph_spacing: f64,
     #[serde(default = "default_startup_view")]
     pub startup_view: String,
     #[serde(default = "default_true")]
@@ -58,6 +64,8 @@ fn default_theme() -> String { "lavender".to_string() }
 fn default_view_mode() -> String { "list".to_string() }
 fn default_word_wrap() -> bool { true }
 fn default_font_size() -> u32 { 15 }
+fn default_line_height() -> f64 { 1.3 }
+fn default_paragraph_spacing() -> f64 { 0.0 }
 fn default_startup_view() -> String { "all".to_string() }
 fn default_density() -> String { "comfortable".to_string() }
 fn default_true() -> bool { true }
