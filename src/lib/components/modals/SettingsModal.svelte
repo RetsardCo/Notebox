@@ -150,7 +150,7 @@
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       bind:this={modalRef}
-      class="w-full max-w-4xl rounded-[16px] border shadow-2xl overflow-hidden flex flex-col min-h-[460px] max-h-[85vh] h-auto"
+      class="settings-dialog-surface settings-dialog-content w-full max-w-4xl rounded-[16px] border shadow-2xl overflow-hidden flex flex-col h-auto"
       style="background-color: var(--bg-modal); border-color: var(--border);"
       onclick={(e) => e.stopPropagation()}
     >
@@ -199,7 +199,7 @@
         </aside>
 
         <!-- Right Content Pane -->
-        <main class="flex-1 p-6 overflow-y-auto text-xs space-y-6 select-text">
+        <main class="flex-1 min-w-0 p-6 overflow-y-auto text-xs space-y-6 select-text">
           <!-- 1. GENERAL CATEGORY -->
           {#if activeCategory === 'general'}
             <div class="space-y-4">
@@ -576,19 +576,19 @@
           <!-- 5. SHORTCUTS CATEGORY -->
           {:else if activeCategory === 'shortcuts'}
             <div class="space-y-4">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h3 class="text-base font-bold tracking-tight mb-1" style="color: var(--text-primary);">Keyboard Shortcuts</h3>
                   <p class="text-xs" style="color: var(--text-secondary);">Comprehensive catalog of keyboard navigation and editor commands.</p>
                 </div>
                 <!-- Search input -->
-                <div class="flex items-center px-3 py-1.5 rounded-xl border w-48 shadow-2xs" style="background-color: var(--bg-input); border-color: var(--border-subtle);">
+                <div class="flex items-center px-3 py-1.5 rounded-xl border w-full sm:w-48 shrink-0 shadow-2xs" style="background-color: var(--bg-input); border-color: var(--border-subtle);">
                   <Search size={13} style="color: var(--text-tertiary);" class="mr-2 shrink-0" />
                   <input
                     type="text"
                     bind:value={shortcutSearch}
                     placeholder="Search shortcuts..."
-                    class="w-full text-xs bg-transparent border-none outline-none font-medium"
+                    class="min-w-0 flex-1 text-xs bg-transparent border-none outline-none font-medium"
                     style="color: var(--text-primary);"
                   >
                 </div>
@@ -603,19 +603,18 @@
                       <span class="text-[10px] font-bold uppercase tracking-wider block mb-1.5 px-1" style="color: var(--text-tertiary);">
                         {groupName}
                       </span>
-                      <div class="border rounded-xl overflow-hidden shadow-2xs" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
+                      <div class="shortcut-list shadow-2xs">
                         {#each groupShortcuts as sc, i}
                           <div
-                            class="flex items-center justify-between px-4 py-2.5 text-xs hover:bg-black/5 dark:hover:bg-white/5 transition {i < groupShortcuts.length - 1 ? 'border-b' : ''}"
-                            style="border-color: var(--border-subtle);"
+                            class="shortcut-list-row text-[11px] hover:bg-black/5 dark:hover:bg-white/5 transition"
                           >
                             <span class="font-medium min-w-0 pr-3 truncate" style="color: var(--text-primary);">{sc.desc}</span>
-                            <div class="flex items-center gap-1 shrink-0">
+                            <div class="flex items-center gap-1 leading-none shrink-0">
                               {#each parseShortcutKeys(sc.key) as token}
                                 {#if token === '+'}
                                   <span class="text-[10px] font-semibold opacity-40 px-0.5" style="color: var(--text-tertiary);">+</span>
                                 {:else}
-                                  <kbd class="inline-flex items-center justify-center min-w-[22px] h-6 px-1.5 rounded-md font-mono text-[11px] font-semibold border shadow-2xs" style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-primary);">
+                                  <kbd class="inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-md font-mono text-[10px] font-semibold border shadow-2xs" style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-primary);">
                                     {token}
                                   </kbd>
                                 {/if}

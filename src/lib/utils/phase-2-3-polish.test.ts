@@ -22,6 +22,32 @@ describe('Phase 2.3 UI Polish & Interaction Consistency', () => {
   const toolbarSrc = fs.readFileSync(toolbarPath, 'utf8');
   const tabBarSrc = fs.readFileSync(tabBarPath, 'utf8');
   const titleBarSrc = fs.readFileSync(titleBarPath, 'utf8');
+  const appCssSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app.css'), 'utf8');
+
+  const themeBlocks = [
+    { name: 'Warm Paper', pattern: /:root\[data-theme="warm-paper"\][^{]*\{([^}]*)\}/ },
+    { name: 'Midnight', pattern: /:root\[data-theme="midnight"\][^{]*\{([^}]*)\}/ },
+    { name: 'Forest', pattern: /:root\[data-theme="forest"\][^{]*\{([^}]*)\}/ },
+    { name: 'Ocean', pattern: /:root\[data-theme="ocean"\][^{]*\{([^}]*)\}/ },
+    { name: 'Lavender', pattern: /:root\[data-theme="lavender"\][^{]*\{([^}]*)\}/ },
+    { name: 'Sunset', pattern: /:root\[data-theme="sunset"\][^{]*\{([^}]*)\}/ },
+  ];
+
+  function luminance(hex: string): number {
+    const channels = hex.slice(1).match(/.{2}/g)?.map((value) => parseInt(value, 16) / 255) ?? [];
+    const linear = channels.map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  }
+
+  function contrastRatio(foreground: string, background: string): number {
+    const a = luminance(foreground);
+    const b = luminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  function themeToken(block: string, name: string): string {
+    return block.match(new RegExp(`--${name}:\\s*(#[0-9a-f]{6})`, 'i'))?.[1] ?? '';
+  }
 
   describe('P0: Reusable Theme-Aware Confirmation Dialog', () => {
     it('CONF-01: ConfirmModal adheres to 16px radius and semantic tokens', () => {
@@ -195,18 +221,20 @@ describe('Phase 2.3 UI Polish & Interaction Consistency', () => {
     it('SC-01: Uses semantic border-subtle tokens without unstyled divide-y', () => {
       // divide-y should not be used on the shortcuts list container
       const shortcutsSection = settingsModalSrc.split("activeCategory === 'shortcuts'")[1]?.split("activeCategory === 'about'")[0] || '';
+      const appCssSrc = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app.css'), 'utf8');
       expect(shortcutsSection).not.toMatch(/divide-y/);
-      expect(shortcutsSection).toMatch(/border-color:\s*var\(--border-subtle\)/);
+      expect(shortcutsSection).toMatch(/class="shortcut-list shadow-2xs"/);
+      expect(appCssSrc).toMatch(/\.shortcut-list-row\s*\+\s*\.shortcut-list-row\s*\{\s*border-top:\s*1px solid var\(--border-subtle\);/);
     });
 
     it('SC-02: Keycaps are parsed into individual standardized kbd badges', () => {
       expect(settingsModalSrc).toMatch(/parseShortcutKeys/);
-      expect(settingsModalSrc).toMatch(/inline-flex items-center justify-center min-w-\[22px\] h-6 px-1\.5 rounded-md font-mono/);
+      expect(settingsModalSrc).toMatch(/inline-flex items-center justify-center min-w-5 h-5 px-1 rounded-md font-mono text-\[10px\]/);
     });
 
     it('SC-03: Action names and shortcut combinations remain aligned', () => {
       expect(settingsModalSrc).toMatch(/min-w-0 pr-3 truncate/);
-      expect(settingsModalSrc).toMatch(/flex items-center gap-1 shrink-0/);
+      expect(settingsModalSrc).toMatch(/flex items-center gap-1 leading-none shrink-0/);
     });
   });
 
@@ -224,8 +252,39 @@ describe('Phase 2.3 UI Polish & Interaction Consistency', () => {
       expect(tabBarSrc).toMatch(/w-5 h-5 flex items-center justify-center/);
     });
 
+    it('TAB-02: Focused tabs use the theme focus color instead of the browser outline', () => {
+      expect(tabBarSrc).toMatch(/role="tab"/);
+      expect(appCssSrc).toMatch(/\.editor-panel \[role="tab"\]:focus-visible/);
+      expect(appCssSrc).toMatch(/outline:\s*2px solid var\(--border-focus\)/);
+    });
+
     it('TITLE-01: TitleBar settings button hit target standardized to 28px', () => {
       expect(titleBarSrc).toMatch(/w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black\/5/);
     });
   });
+
+  describe('P2: Theme text contrast', () => {
+    it.each(themeBlocks)('$name tertiary text meets the 4.5:1 minimum on every solid surface', ({ name, pattern }) => {
+      const block = appCssSrc.match(pattern)?.[1] ?? '';
+      const foreground = themeToken(block, 'text-tertiary');
+      const surfaces = Array.from(block.matchAll(/--bg-[\w-]+:\s*(#[0-9a-f]{6})/gi), (match) => match[1]);
+      const minimumContrast = Math.min(...surfaces.map((surface) => contrastRatio(foreground, surface)));
+
+      expect(foreground, `${name} must define a tertiary text color`).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(surfaces.length, `${name} must define solid palette surfaces`).toBeGreaterThan(0);
+      expect(minimumContrast, `${name} tertiary minimum contrast`).toBeGreaterThanOrEqual(4.5);
+    });
+
+    it.each(themeBlocks)('$name muted text meets the 4.5:1 minimum on every solid surface', ({ name, pattern }) => {
+      const block = appCssSrc.match(pattern)?.[1] ?? '';
+      const foreground = themeToken(block, 'text-muted');
+      const surfaces = Array.from(block.matchAll(/--bg-[\w-]+:\s*(#[0-9a-f]{6})/gi), (match) => match[1]);
+      const minimumContrast = Math.min(...surfaces.map((surface) => contrastRatio(foreground, surface)));
+
+      expect(foreground, `${name} must define a muted text color`).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(surfaces.length, `${name} must define solid palette surfaces`).toBeGreaterThan(0);
+      expect(minimumContrast, `${name} muted minimum contrast`).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
 });

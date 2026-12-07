@@ -76,13 +76,36 @@ describe('Phase 2 Visual Fidelity & Functional Alignment Tests', () => {
     expect(cssFile).toMatch(/\.transition-none\s*\{\s*transition:\s*none\s*!important;\s*\}/);
   });
 
-  it('CORR-09: Settings modal uses adaptive height and 3-column theme grid', () => {
+  it('CORR-09: Settings modal stays within viewport margins and keeps the 3-column theme grid', () => {
     const settingsFile = fs.readFileSync(path.join(PROJECT_ROOT, 'src/lib/components/modals/SettingsModal.svelte'), 'utf8');
-    expect(settingsFile).toMatch(/min-h-\[460px\]\s+max-h-\[85vh\]\s+h-auto/);
+    expect(settingsFile).toMatch(/settings-dialog-surface/);
+    expect(cssFile).toMatch(/\.settings-dialog-surface\s*\{[^}]*min-height:\s*min\(460px,\s*calc\(100dvh - 32px\)\);[^}]*max-height:\s*calc\(100dvh - 32px\);/);
     expect(settingsFile).toMatch(/grid-cols-1\s+sm:grid-cols-3/);
   });
 
   it('CORR-10: NoteList min width token standardized to 240px', () => {
     expect(cssFile).toMatch(/--notelist-min-width:\s*240px;/);
+  });
+
+  it('CORR-11: Toolbar pins right utility actions outside scrollable formatting strip with overflow controls', () => {
+    const toolbarFile = fs.readFileSync(path.join(PROJECT_ROOT, 'src/lib/components/layout/Toolbar.svelte'), 'utf8');
+    // Left formatting container scrolls independently with wheel + chevron controls
+    expect(toolbarFile).toMatch(/ChevronLeft/);
+    expect(toolbarFile).toMatch(/ChevronRight/);
+    expect(toolbarFile).toMatch(/onwheel=/);
+    expect(toolbarFile).toMatch(/aria-label="Scroll formatting tools left"/);
+    expect(toolbarFile).toMatch(/aria-label="Scroll formatting tools right"/);
+    // Outer bar does not wrap right utility tools inside overflow-x-auto
+    const outerBarMatch = toolbarFile.match(/<div\s+class="h-\[36px\][^"]*"/);
+    expect(outerBarMatch?.[0] ?? '').not.toMatch(/overflow-x-auto/);
+    // Right utility group stays shrink-0 pinned beside the scrollable left strip
+    expect(toolbarFile).toMatch(/<!-- Right Utility Tools -->\s*<div[^>]*shrink-0/);
+  });
+
+  it('CORR-12: Theme picker and context menu dismiss on global Escape; SettingsModal obeys 16px horizontal margin', () => {
+    const titleBarFile = fs.readFileSync(path.join(PROJECT_ROOT, 'src/lib/components/layout/TitleBar.svelte'), 'utf8');
+    expect(titleBarFile).toMatch(/<svelte:window[^>]*onkeydown=/);
+    expect(noteListFile).toMatch(/<svelte:window[^>]*onkeydown=/);
+    expect(cssFile).toMatch(/\.settings-dialog-surface\s*\{[^}]*max-width:\s*min\(896px,\s*calc\(100vw - 32px\)\);/);
   });
 });

@@ -254,7 +254,7 @@
         value={searchInput}
         oninput={handleSearchInput}
         placeholder="Search notes..."
-        class="w-full bg-transparent outline-none text-xs"
+        class="min-w-0 flex-1 bg-transparent outline-none text-xs"
         style="color: var(--text-primary);"
       />
       {#if searchInput}

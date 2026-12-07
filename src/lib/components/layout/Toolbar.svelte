@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { appState } from '$lib/stores/appState.svelte';
   import {
     Bold,
@@ -19,6 +20,8 @@
     Pin,
     Lock,
     WrapText,
+    ChevronLeft,
+    ChevronRight,
   } from '@lucide/svelte';
 
   interface Props {
@@ -33,6 +36,51 @@
     onExport = () => {},
   }: Props = $props();
 
+  let leftScrollEl = $state<HTMLDivElement | null>(null);
+  let hasOverflow = $state(false);
+  let canScrollLeft = $state(false);
+  let canScrollRight = $state(false);
+
+  function checkOverflow() {
+    if (!leftScrollEl) return;
+    const { scrollLeft, scrollWidth, clientWidth } = leftScrollEl;
+    hasOverflow = scrollWidth > clientWidth + 2;
+    canScrollLeft = scrollLeft > 2;
+    canScrollRight = scrollLeft + clientWidth < scrollWidth - 2;
+  }
+
+  function handleToolbarWheel(e: WheelEvent) {
+    if (!leftScrollEl) return;
+    const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+    if (delta !== 0 && leftScrollEl.scrollWidth > leftScrollEl.clientWidth + 2) {
+      e.preventDefault();
+      leftScrollEl.scrollLeft += delta;
+      checkOverflow();
+    }
+  }
+
+  function scrollTools(direction: 'left' | 'right') {
+    if (!leftScrollEl) return;
+    const offset = direction === 'left' ? -160 : 160;
+    leftScrollEl.scrollBy({ left: offset, behavior: 'smooth' });
+    setTimeout(checkOverflow, 250);
+  }
+
+  function handleToolbarFocusIn(e: FocusEvent) {
+    const target = e.target as HTMLElement | null;
+    if (target && leftScrollEl?.contains(target)) {
+      target.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+      checkOverflow();
+    }
+  }
+
+  onMount(() => {
+    checkOverflow();
+    const ro = new ResizeObserver(() => checkOverflow());
+    if (leftScrollEl) ro.observe(leftScrollEl);
+    return () => ro.disconnect();
+  });
+
   let activeNote = $derived(
     appState.activeTab?.note_id
       ? appState.notes.find((n) => n.id === appState.activeTab?.note_id) || null
@@ -41,16 +89,34 @@
 </script>
 
 <div
-  class="h-[36px] px-3 flex items-center justify-between border-b select-none shrink-0 overflow-x-auto no-scrollbar {appState.activeTab ? '' : 'opacity-40 pointer-events-none'}"
+  class="h-[36px] px-3 flex items-center justify-between gap-1 border-b select-none shrink-0 {appState.activeTab ? '' : 'opacity-40 pointer-events-none'}"
   style="background-color: var(--bg-toolbar); border-color: var(--border-subtle);"
 >
-  <!-- Left Formatting Tools (Image 1 Style) -->
-  <div class="flex items-center gap-1">
+  <!-- Left Formatting Tools (Scrollable with explicit overflow affordance) -->
+  <div class="flex-1 min-w-0 flex items-center gap-0.5">
+    {#if hasOverflow && canScrollLeft}
+      <button
+        onclick={() => scrollTools('left')}
+        class="w-6 h-7 flex items-center justify-center rounded-md transition-all shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 active:scale-95"
+        title="Scroll formatting tools left"
+        aria-label="Scroll formatting tools left"
+      >
+        <ChevronLeft size={14} />
+      </button>
+    {/if}
+
+    <div
+      bind:this={leftScrollEl}
+      onwheel={handleToolbarWheel}
+      onscroll={checkOverflow}
+      onfocusin={handleToolbarFocusIn}
+      class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
+    >
     <!-- Heading / Style Dropdown -->
     <select
       value={appState.activeFormatting.heading}
       onchange={(e) => onCommand('heading', (e.target as HTMLSelectElement).value)}
-      class="h-7 text-[11px] font-semibold rounded-lg px-2 mr-1 outline-none cursor-pointer border shadow-xs transition-colors"
+      class="h-7 text-[11px] font-semibold rounded-lg px-2 mr-1 outline-none cursor-pointer border shadow-xs transition-colors shrink-0"
       style="background-color: var(--bg-input); border-color: var(--border); color: var(--text-primary);"
       title="Text Style"
     >
@@ -65,7 +131,7 @@
     <!-- Text Styles: Bold, Italic, Underline, Strike, Highlight -->
     <button
       onclick={() => onCommand('bold')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.bold ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.bold ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.bold
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -78,7 +144,7 @@
 
     <button
       onclick={() => onCommand('italic')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.italic ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.italic ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.italic
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -91,7 +157,7 @@
 
     <button
       onclick={() => onCommand('underline')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.underline ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.underline ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.underline
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -104,7 +170,7 @@
 
     <button
       onclick={() => onCommand('strike')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.strike ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.strike ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.strike
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -117,7 +183,7 @@
 
     <button
       onclick={() => onCommand('highlight')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.highlight ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.highlight ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.highlight
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -133,7 +199,7 @@
     <!-- Lists & Checklists -->
     <button
       onclick={() => onCommand('taskList')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.taskList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.taskList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.taskList
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -146,7 +212,7 @@
 
     <button
       onclick={() => onCommand('bulletList')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.bulletList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.bulletList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.bulletList
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -159,7 +225,7 @@
 
     <button
       onclick={() => onCommand('orderedList')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.orderedList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.orderedList ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.orderedList
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -175,7 +241,7 @@
     <!-- Insert Blocks: Table, Image, Quote, Code, Horizontal Rule -->
     <button
       onclick={() => onCommand('insertTable')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       title="Insert Table"
       aria-label="Insert Table"
     >
@@ -184,7 +250,7 @@
 
     <button
       onclick={onImageUpload}
-      class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       title="Insert Image"
       aria-label="Insert Image"
     >
@@ -193,7 +259,7 @@
 
     <button
       onclick={() => onCommand('blockquote')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.blockquote ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.blockquote ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.blockquote
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -206,7 +272,7 @@
 
     <button
       onclick={() => onCommand('codeBlock')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg active:scale-95 transition-all cursor-pointer {appState.activeFormatting.codeBlock ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 active:scale-95 transition-all cursor-pointer {appState.activeFormatting.codeBlock ? 'font-semibold shadow-2xs ring-1 ring-[var(--accent)]/30' : 'hover:bg-black/5 dark:hover:bg-white/10'}"
       style={appState.activeFormatting.codeBlock
         ? 'background-color: var(--accent-light); color: var(--accent);'
         : 'color: var(--text-secondary);'}
@@ -219,16 +285,28 @@
 
     <button
       onclick={() => onCommand('horizontalRule')}
-      class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      class="w-7 h-7 flex items-center justify-center rounded-lg shrink-0 hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       title="Horizontal Divider"
       aria-label="Horizontal Divider"
     >
       <Minus size={14} />
     </button>
+    </div>
+
+    {#if hasOverflow && canScrollRight}
+      <button
+        onclick={() => scrollTools('right')}
+        class="w-6 h-7 flex items-center justify-center rounded-md transition-all shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 active:scale-95"
+        title="Scroll formatting tools right"
+        aria-label="Scroll formatting tools right"
+      >
+        <ChevronRight size={14} />
+      </button>
+    {/if}
   </div>
 
   <!-- Right Utility Tools -->
-  <div class="flex items-center gap-1">
+  <div class="flex items-center gap-1 shrink-0 pl-1 border-l" style="border-color: var(--border-subtle);">
     <!-- Word wrap toggle -->
     <button
       onclick={() => {

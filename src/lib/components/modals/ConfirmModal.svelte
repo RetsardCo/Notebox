@@ -12,8 +12,10 @@
       setTimeout(() => {
         if (appState.confirmOptions?.destructive && cancelButtonRef) {
           cancelButtonRef?.focus();
+        } else if (confirmButtonRef) {
+          confirmButtonRef.focus();
         } else {
-          confirmButtonRef?.focus() || cancelButtonRef?.focus();
+          cancelButtonRef?.focus();
         }
       }, 50);
     }

@@ -82,7 +82,8 @@ Every theme provides a full semantic surface and border mapping, ensuring dark a
 | `--accent` | `#c48137` | `#38bdf8` | `#10b981` | `#0284c7` | `#8A4EF5` | `#f97316` |
 | `--text-primary` | `#2c221e` | `#f1f5f9` | `#ecfdf5` | `#0c2338` | `#1E1233` | `#fdf2f4` |
 | `--text-secondary` | `#5c4c44` | `#94a3b8` | `#a7f3d0` | `#335372` | `#5A4B70` | `#d6a8b4` |
-| `--text-tertiary` | `#8c786c` | `#64748b` | `#689780` | `#62809e` | `#8B7D9E` | `#9d7380` |
+| `--text-tertiary` | `#685950` | `#99a3b2` | `#a1bfb0` | `#4a6077` | `#60566d` | `#bb9ea7` |
+| `--text-muted` | `#655a53` | `#9ca3ae` | `#abbcb3` | `#505f6e` | `#5f566b` | `#b3a2a8` |
 
 ---
 

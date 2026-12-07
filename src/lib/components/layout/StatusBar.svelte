@@ -39,13 +39,13 @@
     <div class="w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
 
     <!-- Word Count -->
-    <span class="font-medium">{appState.wordCount} {appState.wordCount === 1 ? 'word' : 'words'}</span>
+    <span class="statusbar-word-count font-medium">{appState.wordCount} {appState.wordCount === 1 ? 'word' : 'words'}</span>
 
     <!-- Optional Backlink Counter -->
     {#if appState.currentBacklinks.length > 0}
-      <div class="w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
+      <div class="statusbar-backlink-separator w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
       <div
-        class="flex items-center gap-1 font-medium"
+        class="statusbar-backlinks flex items-center gap-1 font-medium"
         style="color: var(--accent);"
         title={appState.currentBacklinks.map((b) => b.title).join(', ')}
       >
@@ -57,9 +57,9 @@
   <!-- Right Side: Zoom and Layout Indicators -->
   <div class="flex items-center gap-3.5 font-medium">
     <!-- Line & Col -->
-    <span>Ln {appState.cursorLine}, Col {appState.cursorCol}</span>
+    <span class="statusbar-position">Ln {appState.cursorLine}, Col {appState.cursorCol}</span>
 
-    <div class="w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
+    <div class="statusbar-position-separator w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
 
     <!-- Zoom Control -->
     <div class="flex items-center gap-1.5">
@@ -91,7 +91,7 @@
       </button>
     </div>
 
-    <div class="w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
+    <div class="statusbar-position-separator w-px h-3.5 opacity-40 shrink-0" style="background-color: var(--border);"></div>
 
     <!-- Word Wrap -->
     <button

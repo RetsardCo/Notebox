@@ -21,6 +21,33 @@
   let activeContextMenuNoteId = $state<string | null>(null);
   let contextMenuPos = $state<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  function clampContextMenu(el: HTMLElement) {
+    const margin = 8;
+    const clampToViewport = () => {
+      const { width, height } = el.getBoundingClientRect();
+      const maxX = Math.max(margin, window.innerWidth - width - margin);
+      const maxY = Math.max(margin, window.innerHeight - height - margin);
+      const x = Math.min(Math.max(contextMenuPos.x, margin), maxX);
+      const y = Math.min(Math.max(contextMenuPos.y, margin), maxY);
+
+      if (x !== contextMenuPos.x || y !== contextMenuPos.y) {
+        contextMenuPos = { x, y };
+      }
+    };
+
+    clampToViewport();
+    window.addEventListener('resize', clampToViewport);
+    const observer = new ResizeObserver(clampToViewport);
+    observer.observe(el);
+
+    return {
+      destroy() {
+        window.removeEventListener('resize', clampToViewport);
+        observer.disconnect();
+      },
+    };
+  }
+
   function formatDate(dateStr: string): string {
     if (!dateStr) return '';
     try {
@@ -94,7 +121,15 @@
   );
 </script>
 
-<svelte:window onclick={closeContextMenu} />
+<svelte:window
+  onclick={closeContextMenu}
+  onkeydown={(e) => {
+    if (e.key === 'Escape' && activeContextMenuNoteId) {
+      e.stopPropagation();
+      closeContextMenu();
+    }
+  }}
+/>
 
 <section
   class="flex flex-col h-full w-full select-none overflow-hidden"
@@ -174,7 +209,7 @@
   <div class="notelist-cards-container">
     {#if appState.displayedNotes.length === 0}
       {#if appState.selectedSmartFolder === 'trash'}
-        <div class="h-48 flex flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
+        <div class="notelist-empty-state flex w-full flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
           <div class="w-10 h-10 rounded-2xl flex items-center justify-center mb-3 bg-red-500/10 text-red-500">
             <Trash2 size={20} />
           </div>
@@ -182,7 +217,7 @@
           <p class="text-[11px] max-w-[200px] leading-relaxed opacity-75">Notes moved to trash can be restored or permanently deleted.</p>
         </div>
       {:else}
-        <div class="h-48 flex flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
+        <div class="notelist-empty-state flex w-full flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
           <p class="font-medium mb-1">No notes found</p>
           <p class="text-[11px] max-w-[180px] mb-3 opacity-75">Create a new note or adjust your search filter</p>
           <button
@@ -259,7 +294,7 @@
                     e.stopPropagation();
                     appState.deleteNote(note.id, false);
                   }}
-                  class="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 text-[var(--text-tertiary)] hover:text-red-500 transition-opacity cursor-pointer shrink-0"
+                  class="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 text-[var(--text-tertiary)] hover:text-red-500 transition-opacity cursor-pointer shrink-0"
                   title="Move to Trash"
                   aria-label="Move to Trash"
                 >
@@ -329,8 +364,9 @@
   {@const note = appState.notes.find((n) => n.id === activeContextMenuNoteId)}
   {#if note}
     <div
-      class="fixed z-50 py-1.5 rounded-2xl border shadow-xl text-xs backdrop-blur-md"
-      style="top: {contextMenuPos.y}px; left: {contextMenuPos.x}px; background-color: var(--bg-modal); border-color: var(--border); min-width: 180px;"
+      use:clampContextMenu
+      class="notelist-context-menu fixed z-50 py-1.5 rounded-2xl border shadow-xl text-xs backdrop-blur-md"
+      style="top: {contextMenuPos.y}px; left: {contextMenuPos.x}px; background-color: var(--bg-modal); border-color: var(--border);"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => { if (e.key === 'Escape') closeContextMenu(); }}
       role="menu"

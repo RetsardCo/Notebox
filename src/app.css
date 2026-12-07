@@ -76,8 +76,8 @@
 
   --text-primary: #2c221e;
   --text-secondary: #5c4c44;
-  --text-tertiary: #8c786c;
-  --text-muted: #ab988c;
+  --text-tertiary: #685950;
+  --text-muted: #655a53;
 
   --accent: #c48137;
   --accent-hover: #b0702a;
@@ -131,8 +131,8 @@
 
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-muted: #475569;
+  --text-tertiary: #99a3b2;
+  --text-muted: #9ca3ae;
 
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
@@ -185,8 +185,8 @@
 
   --text-primary: #ecfdf5;
   --text-secondary: #a7f3d0;
-  --text-tertiary: #689780;
-  --text-muted: #456956;
+  --text-tertiary: #a1bfb0;
+  --text-muted: #abbcb3;
 
   --accent: #10b981;
   --accent-hover: #059669;
@@ -239,8 +239,8 @@
 
   --text-primary: #0c2338;
   --text-secondary: #335372;
-  --text-tertiary: #62809e;
-  --text-muted: #8aa3bd;
+  --text-tertiary: #4a6077;
+  --text-muted: #505f6e;
 
   --accent: #0284c7;
   --accent-hover: #0369a1;
@@ -295,8 +295,8 @@
 
   --text-primary: #1E1233;
   --text-secondary: #5A4B70;
-  --text-tertiary: #8B7D9E;
-  --text-muted: #A697BC;
+  --text-tertiary: #60566d;
+  --text-muted: #5f566b;
 
   --accent: #8A4EF5;
   --accent-hover: #793DE3;
@@ -349,8 +349,8 @@
 
   --text-primary: #fdf2f4;
   --text-secondary: #d6a8b4;
-  --text-tertiary: #9d7380;
-  --text-muted: #6d4d57;
+  --text-tertiary: #bb9ea7;
+  --text-muted: #b3a2a8;
 
   --accent: #f97316;
   --accent-hover: #ea580c;
@@ -719,7 +719,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .sidebar-panel {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-width: var(--sidebar-min-width);
   height: 100%;
@@ -728,7 +728,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .notelist-panel {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-width: var(--notelist-min-width);
   height: 100%;
@@ -835,6 +835,11 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   margin-bottom: 0;
 }
 
+.notelist-empty-state {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .notelist-card-item:hover {
   border-color: var(--border);
   background: var(--bg-card-hover, var(--bg-notelist-hover, #F8F1FD));
@@ -935,6 +940,58 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   -webkit-tap-highlight-color: transparent;
 }
 
+.settings-dialog-surface {
+  min-height: min(460px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  max-width: min(896px, calc(100vw - 32px));
+}
+
+.settings-dialog-content {
+  min-width: 0;
+}
+
+.settings-dialog-content button:focus-visible,
+.settings-dialog-content input:focus-visible,
+.settings-dialog-content a:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.theme-picker-popover {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notelist-context-menu {
+  width: max-content;
+  min-width: min(180px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.shortcut-list {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-input);
+}
+
+.shortcut-list-row {
+  display: flex;
+  min-height: 21px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+
+.shortcut-list-row + .shortcut-list-row {
+  border-top: 1px solid var(--border-subtle);
+}
+
 /* Tab strip and status bar use matching horizontal insets. */
 .editor-panel > .h-10.border-b {
   padding-inline: 10px;
@@ -955,6 +1012,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 .sidebar-panel button:focus-visible,
 .notelist-panel button:focus-visible,
 .editor-panel button:focus-visible,
+.editor-panel [role="tab"]:focus-visible,
 .splitter-handle:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
@@ -1015,6 +1073,24 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 @media (max-width: 900px) {
   .editor-panel > footer { margin-inline: 6px; padding-inline: 10px; }
+}
+
+@media (max-width: 900px) {
+  .statusbar-word-count,
+  .statusbar-position,
+  .statusbar-position-separator,
+  .statusbar-backlink-separator,
+  .statusbar-backlinks {
+    display: none;
+  }
+
+  .editor-panel > footer {
+    padding-inline: 8px;
+  }
+
+  .editor-panel > footer > div:last-child {
+    gap: 8px;
+  }
 }
 
 /* Custom Range Slider (Editor Settings & Zoom) */

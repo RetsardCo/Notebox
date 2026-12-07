@@ -13,6 +13,7 @@
   } from '@lucide/svelte';
 
   let showThemePicker = $state(false);
+  let themePickerBtnRef = $state<HTMLButtonElement | null>(null);
 
   async function handleClose(e: MouseEvent) {
     e.stopPropagation();
@@ -53,9 +54,17 @@
   function closeThemePicker() {
     showThemePicker = false;
   }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && showThemePicker) {
+      e.stopPropagation();
+      closeThemePicker();
+      themePickerBtnRef?.focus();
+    }
+  }
 </script>
 
-<svelte:window onclick={closeThemePicker} />
+<svelte:window onclick={closeThemePicker} onkeydown={handleWindowKeydown} />
 
 <!-- Custom macOS-style Frameless Window Header with Draggable Region -->
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -179,6 +188,7 @@
     <!-- Theme / Palette Quick Switcher Dropdown Button -->
     <div class="relative">
       <button
+        bind:this={themePickerBtnRef}
         onclick={(e) => {
           e.stopPropagation();
           showThemePicker = !showThemePicker;
@@ -198,7 +208,7 @@
       {#if showThemePicker}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
-          class="absolute top-full right-0 mt-2 w-72 rounded-2xl border shadow-xl p-2 z-50 backdrop-blur-md"
+          class="theme-picker-popover absolute top-full right-0 mt-2 w-72 rounded-2xl border shadow-xl p-2 z-50 backdrop-blur-md"
           style="background-color: var(--bg-modal); border-color: var(--border);"
           onclick={(e) => e.stopPropagation()}
           onkeydown={(e) => { if (e.key === 'Escape') showThemePicker = false; }}
