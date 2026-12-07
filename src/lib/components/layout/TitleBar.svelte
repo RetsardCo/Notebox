@@ -78,7 +78,7 @@
   <!-- Left Side: macOS 3 Interactive Traffic Lights & App Brand -->
   <div class="flex items-center gap-3 h-full">
     <!-- 3 Interactive Dots (macOS style with subtle hover glyphs, 24x24px accessible hit targets) -->
-    <div class="flex items-center group/dots h-full py-1 -space-x-1" data-tauri-drag-region="false">
+    <div class="flex items-center group/dots h-full py-1 gap-0" data-tauri-drag-region="false">
       <!-- Red: Close -->
       <button
         onclick={handleClose}

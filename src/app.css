@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="midnight"], [data-theme="forest"], [data-theme="sunset"], [data-theme="dark"], [data-theme="midnight"] *, [data-theme="forest"] *, [data-theme="sunset"] *, [data-theme="dark"] *));
 
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -375,10 +376,12 @@
   --scrollbar-thumb-hover: #583f49;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 }
 
 body {

@@ -287,4 +287,31 @@ describe('Phase 2.3 UI Polish & Interaction Consistency', () => {
     });
   });
 
+  describe('Phase 1: Cascade & Theme Variant Regressions', () => {
+    it('AUD-01: src/app.css does not define an unlayered universal * margin/padding reset', () => {
+      // Unlayered `* { ... margin: 0; padding: 0; }` overrides `@layer utilities` p-*/m-* classes in Tailwind v4.
+      expect(appCssSrc).not.toMatch(/(^|\n)\s*\*\s*\{[^}]*\b(margin|padding)\s*:\s*0\s*;/);
+      expect(appCssSrc).toMatch(/@layer\s+base\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{\s*box-sizing:\s*border-box;\s*\}\s*\}/);
+    });
+
+    it('AUD-02: src/app.css binds @custom-variant dark to Notebox dark data-theme attributes', () => {
+      const customVariantMatch = appCssSrc.match(/@custom-variant\s+dark\s*\(([^;]+)\);/);
+      expect(customVariantMatch).not.toBeNull();
+      const variantExpr = customVariantMatch?.[1] ?? '';
+      for (const theme of ['midnight', 'forest', 'sunset', 'dark']) {
+        expect(variantExpr).toContain(`[data-theme="${theme}"]`);
+        expect(variantExpr).toContain(`[data-theme="${theme}"] *`);
+      }
+      for (const lightTheme of ['warm-paper', 'ocean', 'lavender', 'light']) {
+        expect(variantExpr).not.toContain(`[data-theme="${lightTheme}"]`);
+      }
+    });
+
+    it('TITLE-02: TitleBar traffic-light wrapper avoids negative overlap (-space-x-1)', () => {
+      const dotsWrapperMatch = titleBarSrc.match(/<div[^>]*group\/dots[^>]*>/);
+      expect(dotsWrapperMatch).not.toBeNull();
+      expect(dotsWrapperMatch?.[0] ?? '').not.toMatch(/-space-x-1/);
+      expect(dotsWrapperMatch?.[0] ?? '').toMatch(/\bgap-0\b/);
+    });
+  });
 });
