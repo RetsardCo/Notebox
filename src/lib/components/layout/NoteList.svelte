@@ -5,6 +5,7 @@
     Plus,
     Pin,
     Lock,
+    Check,
     CheckSquare,
     Trash2,
     Copy,
@@ -16,10 +17,29 @@
 
   // Shared theme-aware confirmation dialog invoker
   // Contract anchor: !appState.confirmPermanentDelete || confirm(`Permanently delete
-  const confirm = (opts: string | import('$lib/types').ConfirmDialogOptions) => appState.confirm(opts);
+  const confirm = (opts: string | import('$lib/types').ConfirmDialogOptions, invokerElement?: HTMLElement | null) =>
+    appState.confirm(
+      typeof opts === 'string' && invokerElement
+        ? { message: opts, invokerElement }
+        : opts,
+    );
+
+  const sortOptions: Array<{ value: SortOption; label: string }> = [
+    { value: 'updated', label: 'Date Edited' },
+    { value: 'created', label: 'Date Created' },
+    { value: 'title', label: 'Title' },
+  ];
 
   let activeContextMenuNoteId = $state<string | null>(null);
   let contextMenuPos = $state<{ x: number; y: number }>({ x: 0, y: 0 });
+  let contextMenuTriggerEl = $state<HTMLElement | null>(null);
+  let showSortMenu = $state(false);
+  let sortButtonRef = $state<HTMLButtonElement | null>(null);
+  let sortMenuRef = $state<HTMLDivElement | null>(null);
+
+  const activeSortLabel = $derived(
+    sortOptions.find((opt) => opt.value === appState.sortBy)?.label ?? 'Date Edited',
+  );
 
   function clampContextMenu(el: HTMLElement) {
     const margin = 8;
@@ -71,19 +91,88 @@
   function cleanPreview(preview: string): string {
     if (!preview) return 'No additional text';
     let cleaned = preview.replace(/!\[.*?\](?:\(.*?\))?/g, '');
-    cleaned = cleaned.replace(/^[>\s*`#]+/gm, '').replace(/[*`_]/g, '');
-    cleaned = cleaned.trim();
+    cleaned = cleaned.replace(/^[>\s*`#]+/gm, '');
+    cleaned = cleaned.replace(/(^|\s)(?:[-*+]\s+)?\[ \]\s*/g, '$1☐ ');
+    cleaned = cleaned.replace(/(^|\s)(?:[-*+]\s+)?\[[xX]\]\s*/g, '$1☑ ');
+    cleaned = cleaned.replace(/[*`_]/g, '').trim();
     return cleaned || 'No additional text';
   }
 
   function handleContextMenu(e: MouseEvent, note: NoteSummary) {
     e.preventDefault();
+    showSortMenu = false;
+    contextMenuTriggerEl = e.currentTarget as HTMLElement | null;
     activeContextMenuNoteId = note.id;
     contextMenuPos = { x: e.clientX, y: e.clientY };
   }
 
-  function closeContextMenu() {
+  function closeContextMenu(restoreFocus = false) {
+    const trigger = contextMenuTriggerEl;
     activeContextMenuNoteId = null;
+    contextMenuTriggerEl = null;
+    if (restoreFocus && trigger?.isConnected) {
+      trigger.focus();
+    }
+  }
+
+  function closeSortMenu(restoreFocus = false) {
+    if (!showSortMenu) return;
+    showSortMenu = false;
+    if (restoreFocus) {
+      sortButtonRef?.focus();
+    }
+  }
+
+  function selectSortOption(option: SortOption) {
+    showSortMenu = false;
+    void appState.setSortBy(option);
+    sortButtonRef?.focus();
+  }
+
+  function handleWindowClick() {
+    closeContextMenu();
+    closeSortMenu();
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      if (showSortMenu) {
+        e.stopPropagation();
+        closeSortMenu(true);
+      } else if (activeContextMenuNoteId) {
+        e.stopPropagation();
+        closeContextMenu(true);
+      }
+    }
+  }
+
+  $effect(() => {
+    if (showSortMenu && sortMenuRef) {
+      const target =
+        sortMenuRef.querySelector<HTMLButtonElement>('[aria-checked="true"]') ??
+        sortMenuRef.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+      target?.focus();
+    }
+  });
+
+  function handleSortMenuKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeSortMenu(true);
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!sortMenuRef) return;
+      const items = Array.from(sortMenuRef.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+      const nextIdx =
+        e.key === 'ArrowDown'
+          ? (currentIdx + 1) % items.length
+          : (currentIdx - 1 + items.length) % items.length;
+      items[nextIdx]?.focus();
+    }
   }
 
   function handleNoteClick(note: NoteSummary) {
@@ -122,13 +211,8 @@
 </script>
 
 <svelte:window
-  onclick={closeContextMenu}
-  onkeydown={(e) => {
-    if (e.key === 'Escape' && activeContextMenuNoteId) {
-      e.stopPropagation();
-      closeContextMenu();
-    }
-  }}
+  onclick={handleWindowClick}
+  onkeydown={handleWindowKeydown}
 />
 
 <section
@@ -136,9 +220,9 @@
   style="background-color: var(--bg-notelist);"
 >
   <!-- Middle Column Header (Image 1 Style: Title, Count, Sort, Compose) -->
-  <div class="h-[44px] panel-header-bar flex items-center justify-between border-b shrink-0 px-3.5" style="border-color: var(--border-subtle);">
-    <div class="flex items-center gap-2 overflow-hidden">
-      <div class="truncate">
+  <div class="h-[44px] panel-header-bar flex items-center justify-between gap-2 min-w-0 border-b shrink-0 px-3.5" style="border-color: var(--border-subtle);">
+    <div class="flex items-center gap-2 flex-1 min-w-0 overflow-hidden">
+      <div class="min-w-0 flex-1">
         <h2 class="font-bold text-[11px] leading-tight truncate uppercase tracking-wider" style="color: var(--text-primary);">
           {currentViewTitle}
         </h2>
@@ -154,7 +238,7 @@
         {#if appState.displayedNotes.length > 0}
           <button
             onclick={async () => {
-              if (await (!appState.confirmPermanentDelete || confirm('Permanently delete all notes in Recently Deleted? This cannot be undone.'))) {
+              if (await (!appState.confirmPermanentDelete || confirm('Permanently delete all notes in Recently Deleted?'))) {
                 await appState.emptyTrash();
               }
             }}
@@ -167,29 +251,54 @@
           </button>
         {/if}
       {:else}
-        <!-- Sort Select -->
+        <!-- Sort Menu -->
         <div class="relative flex items-center">
-          <select
-            value={appState.sortBy}
-            onchange={(e) => {
-              appState.sortBy = (e.target as HTMLSelectElement).value as SortOption;
-              appState.loadNotes();
-            }}
-            class="opacity-0 absolute inset-0 cursor-pointer w-full h-full z-10"
-            title="Sort notes"
-            aria-label="Sort notes"
-          >
-            <option value="updated">Date Edited</option>
-            <option value="created">Date Created</option>
-            <option value="title">Title</option>
-          </select>
           <button
+            bind:this={sortButtonRef}
+            type="button"
+            onclick={(e) => {
+              e.stopPropagation();
+              closeContextMenu();
+              showSortMenu = !showSortMenu;
+            }}
             class="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
-            title="Sort Options"
-            aria-label="Sort Options"
+            title={`Sort: ${activeSortLabel}`}
+            aria-label={`Sort notes (${activeSortLabel})`}
+            aria-haspopup="menu"
+            aria-expanded={showSortMenu}
           >
             <SlidersHorizontal size={15} />
           </button>
+
+          {#if showSortMenu}
+            <div
+              bind:this={sortMenuRef}
+              onclick={(e) => e.stopPropagation()}
+              onkeydown={handleSortMenuKeydown}
+              role="menu"
+              aria-label="Sort notes"
+              tabindex="-1"
+              class="absolute right-0 top-full mt-1.5 z-50 min-w-[164px] py-1.5 rounded-2xl border shadow-xl text-xs backdrop-blur-md"
+              style="background-color: var(--bg-modal); border-color: var(--border);"
+            >
+              {#each sortOptions as opt (opt.value)}
+                {@const isActive = appState.sortBy === opt.value}
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isActive}
+                  onclick={() => selectSortOption(opt.value)}
+                  class="w-full px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-black/5 dark:hover:bg-white/10 text-left cursor-pointer transition-colors"
+                  style="color: {isActive ? 'var(--accent-text)' : 'var(--text-primary)'}; font-weight: {isActive ? 600 : 400};"
+                >
+                  <span>{opt.label}</span>
+                  {#if isActive}
+                    <Check size={13} style="color: var(--accent);" />
+                  {/if}
+                </button>
+              {/each}
+            </div>
+          {/if}
         </div>
 
         <!-- Compose / New Note Button -->
@@ -208,7 +317,32 @@
   <!-- Notes List / Cards Container with Generous Breathing Room -->
   <div class="notelist-cards-container">
     {#if appState.displayedNotes.length === 0}
-      {#if appState.selectedSmartFolder === 'trash'}
+      {#if appState.searchQuery.trim().length > 0}
+        <div class="notelist-empty-state flex w-full flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
+          <p class="font-semibold text-xs mb-1" style="color: var(--text-primary);">No matching notes</p>
+          <p class="text-[11px] max-w-[200px] mb-3 leading-relaxed opacity-75">
+            No notes matched "{appState.searchQuery.trim()}".
+          </p>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onclick={() => appState.clearSearch()}
+              class="px-3.5 py-2 rounded-xl text-xs font-semibold hover:brightness-105 active:scale-95 transition-all cursor-pointer shadow-xs"
+              style="background-color: var(--accent); color: var(--accent-contrast, #ffffff);"
+            >
+              Clear Search
+            </button>
+            <button
+              type="button"
+              onclick={() => appState.createNewNote()}
+              class="px-3 py-2 rounded-xl text-xs font-medium border hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+              style="border-color: var(--border); color: var(--text-primary);"
+            >
+              New Note
+            </button>
+          </div>
+        </div>
+      {:else if appState.selectedSmartFolder === 'trash'}
         <div class="notelist-empty-state flex w-full flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
           <div class="w-10 h-10 rounded-2xl flex items-center justify-center mb-3 bg-red-500/10 text-red-500">
             <Trash2 size={20} />
@@ -217,10 +351,21 @@
           <p class="text-[11px] max-w-[200px] leading-relaxed opacity-75">Notes moved to trash can be restored or permanently deleted.</p>
         </div>
       {:else}
+        {@const emptyCopy =
+          appState.selectedSmartFolder === 'pinned'
+            ? { title: 'No pinned notes', subtitle: 'Pin important notes to keep them quick to reach.' }
+            : appState.selectedSmartFolder === 'checklist'
+              ? { title: 'No checklists yet', subtitle: 'Create a note with a checklist to track tasks here.' }
+              : appState.selectedFolderId
+                ? { title: 'This folder is empty', subtitle: 'Create a new note here or move existing notes into this folder.' }
+                : appState.selectedTag
+                  ? { title: `No notes tagged #${appState.selectedTag}`, subtitle: 'Add this tag in a note to group related writing.' }
+                  : { title: 'No notes yet', subtitle: 'Create your first note to start writing.' }}
         <div class="notelist-empty-state flex w-full flex-col items-center justify-center text-center p-6 text-xs select-none" style="color: var(--text-tertiary);">
-          <p class="font-medium mb-1">No notes found</p>
-          <p class="text-[11px] max-w-[180px] mb-3 opacity-75">Create a new note or adjust your search filter</p>
+          <p class="font-semibold text-xs mb-1" style="color: var(--text-primary);">{emptyCopy.title}</p>
+          <p class="text-[11px] max-w-[200px] mb-3 leading-relaxed opacity-75">{emptyCopy.subtitle}</p>
           <button
+            type="button"
             onclick={() => appState.createNewNote()}
             class="px-3.5 py-2 rounded-xl text-xs font-semibold hover:brightness-105 active:scale-95 transition-all cursor-pointer shadow-xs"
             style="background-color: var(--accent); color: var(--accent-contrast, #ffffff);"
@@ -269,7 +414,8 @@
                 <button
                   onclick={async (e) => {
                     e.stopPropagation();
-                    if (await (!appState.confirmPermanentDelete || confirm(`Permanently delete "${note.title || 'Untitled Note'}"? This cannot be undone.`))) {
+                    const invokerEl = e.currentTarget as HTMLElement;
+                    if (await (!appState.confirmPermanentDelete || confirm(`Permanently delete "${note.title || 'Untitled Note'}"?`, invokerEl))) {
                       await appState.deleteNote(note.id, true);
                     }
                   }}
@@ -313,15 +459,15 @@
           </p>
 
           <!-- Card Footer: Date on left, Folder/Tags on right -->
-          <div class="flex items-center justify-between text-[11px] pt-1">
+          <div class="flex items-center justify-between gap-2 text-[11px] pt-1">
             <span class="font-medium shrink-0" style="color: var(--text-tertiary);">
               {note.is_trash || appState.selectedSmartFolder === 'trash' ? `Deleted ${formatDate(note.updated_at)}` : formatDate(note.updated_at)}
             </span>
 
-            <div class="flex items-center gap-1.5 overflow-hidden">
+            <div class="flex items-center justify-end gap-1.5 min-w-0 flex-1 overflow-hidden">
               {#if note.folder_name}
                 <span
-                  class="px-2.5 py-0.5 rounded-lg font-medium truncate max-w-[140px]"
+                  class="px-2.5 py-0.5 rounded-lg font-medium truncate min-w-0 max-w-[140px]"
                   style="background-color: var(--border-subtle); color: var(--text-secondary);"
                 >
                   📁 {note.folder_name}
@@ -331,7 +477,7 @@
               {#if note.tags && note.tags.length > 0}
                 {@const tagInfo = appState.tags.find((t) => t.name.toLowerCase() === note.tags[0].toLowerCase())}
                 <span
-                  class="px-2 py-0.5 rounded-lg font-medium inline-flex items-center gap-1 text-[10.5px]"
+                  class="px-2 py-0.5 rounded-lg font-medium inline-flex items-center gap-1 text-[10.5px] min-w-0 max-w-[120px]"
                   style={tagInfo?.color
                     ? `background-color: color-mix(in srgb, ${tagInfo.color} 14%, transparent); color: ${tagInfo.color}; border: 1px solid color-mix(in srgb, ${tagInfo.color} 30%, transparent);`
                     : 'background-color: var(--accent-light); color: var(--accent-text);'}
@@ -340,7 +486,7 @@
                     class="w-1.5 h-1.5 rounded-full shrink-0"
                     style="background-color: {tagInfo?.color || 'var(--accent)'};"
                   ></span>
-                  <span>#{note.tags[0]}</span>
+                  <span class="truncate">#{note.tags[0]}</span>
                 </span>
               {/if}
             </div>
@@ -352,9 +498,9 @@
 
   <!-- Recently Deleted summary footer; destructive action is intentionally kept in the header. -->
   {#if appState.selectedSmartFolder === 'trash' && appState.displayedNotes.length > 0}
-    <div class="trash-summary-footer flex items-center justify-between shrink-0" style="background-color: var(--bg-notelist);">
-      <span>{appState.displayedNotes.length} {appState.displayedNotes.length === 1 ? 'note' : 'notes'} in Recently Deleted</span>
-      <span class="text-[10px]">Restore from the note menu</span>
+    <div class="trash-summary-footer flex items-center justify-between gap-2 shrink-0" style="background-color: var(--bg-notelist);">
+      <span class="whitespace-nowrap">{appState.displayedNotes.length} {appState.displayedNotes.length === 1 ? 'note' : 'notes'} in Recently Deleted</span>
+      <span class="text-[10px] whitespace-nowrap">Use card icons or menu</span>
     </div>
   {/if}
 </section>
@@ -368,7 +514,12 @@
       class="notelist-context-menu fixed z-50 py-1.5 rounded-2xl border shadow-xl text-xs backdrop-blur-md"
       style="top: {contextMenuPos.y}px; left: {contextMenuPos.x}px; background-color: var(--bg-modal); border-color: var(--border);"
       onclick={(e) => e.stopPropagation()}
-      onkeydown={(e) => { if (e.key === 'Escape') closeContextMenu(); }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          closeContextMenu(true);
+        }
+      }}
       role="menu"
       tabindex="-1"
     >
@@ -441,8 +592,9 @@
           onclick={async () => {
             const targetNoteId = note.id;
             const targetTitle = note.title || 'Untitled Note';
+            const invokerEl = contextMenuTriggerEl;
             closeContextMenu();
-            if (await (!appState.confirmPermanentDelete || confirm(`Permanently delete "${targetTitle}"? This cannot be undone.`))) {
+            if (await (!appState.confirmPermanentDelete || confirm(`Permanently delete "${targetTitle}"?`, invokerEl))) {
               await appState.deleteNote(targetNoteId, true);
             }
           }}

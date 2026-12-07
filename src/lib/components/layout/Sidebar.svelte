@@ -46,11 +46,16 @@
   // Tag Management State
   let activeTagMenuId = $state<string | null>(null);
   let showColorPickerForTag = $state<string | null>(null);
+  let tagMenuAnchorRect = $state<{ top: number; bottom: number; left: number; right: number } | null>(null);
+  let tagMenuPos = $state<{ x: number; y: number }>({ x: 0, y: 0 });
+  let tagMenuTriggerEl = $state<HTMLButtonElement | null>(null);
   let editingTag = $state<Tag | null>(null);
   let editTagName = $state('');
   let editTagColor = $state('#8b5cf6');
   let editTagError = $state('');
   let deletingTag = $state<Tag | null>(null);
+  let isDeletingTag = $state(false);
+  let deleteTagError = $state('');
 
   let editTagModalRef = $state<HTMLElement | null>(null);
   let deleteTagModalRef = $state<HTMLElement | null>(null);
@@ -59,6 +64,41 @@
   let isPinnedActive = $derived(appState.selectedSmartFolder === 'pinned' && !appState.selectedFolderId && !appState.selectedTag && !appState.searchQuery);
   let isChecklistActive = $derived(appState.selectedSmartFolder === 'checklist' && !appState.selectedFolderId && !appState.selectedTag && !appState.searchQuery);
   let isTrashActive = $derived(appState.selectedSmartFolder === 'trash' && !appState.selectedFolderId && !appState.selectedTag && !appState.searchQuery);
+
+  let lastSyncedStoreQuery = $state('');
+  let lastNavKey = $state('');
+
+  $effect(() => {
+    const storeQuery = appState.searchQuery;
+    if (storeQuery !== lastSyncedStoreQuery) {
+      lastSyncedStoreQuery = storeQuery;
+      clearTimeout(searchTimeout);
+      searchInput = storeQuery;
+    }
+  });
+
+  $effect(() => {
+    const navKey = `${appState.selectedSmartFolder ?? ''}|${appState.selectedFolderId ?? ''}|${appState.selectedTag ?? ''}`;
+    if (navKey !== lastNavKey) {
+      const hadNav = lastNavKey !== '';
+      lastNavKey = navKey;
+      if (hadNav && !appState.searchQuery) {
+        clearTimeout(searchTimeout);
+        searchInput = '';
+      }
+    }
+  });
+
+  $effect(() => {
+    appState.setSubModalOpen(Boolean(editingTag || deletingTag));
+    return () => appState.setSubModalOpen(false);
+  });
+
+  function getErrMsg(e: unknown, fallback: string): string {
+    if (e instanceof Error && e.message) return e.message;
+    if (typeof e === 'string' && e.trim()) return e;
+    return fallback;
+  }
 
   function autoFocus(el: HTMLElement) {
     setTimeout(() => el?.focus(), 10);
@@ -90,9 +130,20 @@
 
   async function handleDeleteTag(tag: Tag) {
     if (!appState.confirmTagDelete) {
-      await appState.deleteTag(tag.id);
+      try {
+        await appState.deleteTag(tag.id);
+      } catch (e) {
+        console.error('Failed to delete tag:', e);
+        appState.pushToast({
+          type: 'error',
+          message: 'Failed to delete tag.',
+          detail: getErrMsg(e, 'Could not delete tag.'),
+        });
+      }
       return;
     }
+    deleteTagError = '';
+    isDeletingTag = false;
     deletingTag = tag;
   }
 
@@ -106,8 +157,9 @@
   }
 
   function clearSearch() {
+    clearTimeout(searchTimeout);
     searchInput = '';
-    appState.executeSearch('');
+    appState.clearSearch();
   }
 
   async function handleCreateFolder() {
@@ -122,6 +174,11 @@
       showNewFolderInput = false;
     } catch (e) {
       console.error('Failed to create folder:', e);
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to create folder.',
+        detail: getErrMsg(e, 'Could not create folder.'),
+      });
     }
   }
 
@@ -152,6 +209,11 @@
       showNewTagInput = false;
     } catch (e) {
       console.error('Failed to create tag:', e);
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to create tag.',
+        detail: getErrMsg(e, 'Could not create tag.'),
+      });
     }
   }
 
@@ -162,9 +224,14 @@
     }
     try {
       await folderService.renameFolder(id, editFolderName.trim());
-      await appState.loadFolders();
+      await appState.refreshAfterFolderChange();
     } catch (e) {
       console.error('Failed to rename folder:', e);
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to rename folder.',
+        detail: getErrMsg(e, 'Could not rename folder.'),
+      });
     } finally {
       editingFolderId = null;
     }
@@ -181,20 +248,108 @@
     if (confirmed) {
       try {
         await folderService.deleteFolder(id);
-        if (appState.selectedFolderId === id) {
-          appState.selectFolder(null);
-        } else {
-          await appState.loadFolders();
-        }
+        await appState.refreshAfterFolderChange(id);
       } catch (e) {
         console.error('Failed to delete folder:', e);
+        appState.pushToast({
+          type: 'error',
+          message: 'Failed to delete folder.',
+          detail: getErrMsg(e, 'Could not delete folder.'),
+        });
       }
     }
   }
 
-  function closeAllMenus() {
+  function closeAllMenus(restoreFocus = false) {
+    const trigger = tagMenuTriggerEl;
     activeTagMenuId = null;
     showColorPickerForTag = null;
+    tagMenuAnchorRect = null;
+    tagMenuTriggerEl = null;
+    if (restoreFocus && trigger?.isConnected) {
+      setTimeout(() => trigger.focus(), 0);
+    }
+  }
+
+  function toggleTagMenu(tagId: string, e: MouseEvent) {
+    e.stopPropagation();
+    if (activeTagMenuId === tagId) {
+      closeAllMenus(true);
+      return;
+    }
+    const btn = e.currentTarget as HTMLButtonElement;
+    const rect = btn.getBoundingClientRect();
+    tagMenuTriggerEl = btn;
+    tagMenuAnchorRect = {
+      top: rect.top,
+      bottom: rect.bottom,
+      left: rect.left,
+      right: rect.right,
+    };
+    tagMenuPos = {
+      x: Math.max(8, rect.right - 176),
+      y: rect.bottom + 4,
+    };
+    activeTagMenuId = tagId;
+    showColorPickerForTag = null;
+  }
+
+  function clampTagMenu(el: HTMLElement) {
+    const margin = 8;
+    const gap = 4;
+
+    const updatePosition = () => {
+      const anchor = tagMenuTriggerEl?.isConnected
+        ? tagMenuTriggerEl.getBoundingClientRect()
+        : tagMenuAnchorRect;
+      if (!anchor) return;
+
+      const { width, height } = el.getBoundingClientRect();
+      const maxX = Math.max(margin, window.innerWidth - width - margin);
+      const maxY = Math.max(margin, window.innerHeight - height - margin);
+
+      const preferredX = anchor.right - width;
+      const x = Math.min(Math.max(preferredX, margin), maxX);
+
+      const belowY = anchor.bottom + gap;
+      const aboveY = anchor.top - height - gap;
+      let y: number;
+      if (belowY + height <= window.innerHeight - margin) {
+        y = Math.max(margin, belowY);
+      } else if (aboveY >= margin) {
+        y = aboveY;
+      } else {
+        const spaceBelow = window.innerHeight - margin - belowY;
+        const spaceAbove = anchor.top - gap - margin;
+        y =
+          spaceAbove > spaceBelow
+            ? Math.min(Math.max(aboveY, margin), maxY)
+            : Math.min(Math.max(belowY, margin), maxY);
+      }
+
+      if (x !== tagMenuPos.x || y !== tagMenuPos.y) {
+        tagMenuPos = { x, y };
+      }
+    };
+
+    updatePosition();
+    window.addEventListener('resize', updatePosition);
+    const observer = new ResizeObserver(updatePosition);
+    observer.observe(el);
+
+    return {
+      destroy() {
+        window.removeEventListener('resize', updatePosition);
+        observer.disconnect();
+      },
+    };
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && activeTagMenuId && !editingTag && !deletingTag) {
+      e.stopPropagation();
+      closeAllMenus(true);
+    }
   }
 
   async function handleSaveTagEdit() {
@@ -220,17 +375,27 @@
   }
 
   async function handleConfirmDeleteTag() {
-    if (!deletingTag) return;
+    if (!deletingTag || isDeletingTag) return;
+    isDeletingTag = true;
+    deleteTagError = '';
     try {
       await appState.deleteTag(deletingTag.id);
       deletingTag = null;
     } catch (e) {
       console.error('Failed to delete tag:', e);
+      deleteTagError = getErrMsg(e, 'Failed to delete tag.');
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to delete tag.',
+        detail: deleteTagError,
+      });
+    } finally {
+      isDeletingTag = false;
     }
   }
 </script>
 
-<svelte:window onclick={closeAllMenus} />
+<svelte:window onclick={() => closeAllMenus(false)} onkeydown={handleWindowKeydown} />
 
 <aside
   class="flex flex-col h-full w-full select-none overflow-hidden"
@@ -283,33 +448,37 @@
       <!-- All Notes -->
       <button
         onclick={() => appState.selectSmartFolder('all')}
-        class="w-full h-8 px-3 py-2 rounded-xl gap-2.5 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isAllActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+        class="w-full min-h-8 px-3 py-1.5 rounded-xl gap-2 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isAllActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
         style={isAllActive
           ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
           : 'color: var(--text-primary);'}
       >
-        <div class="flex items-center gap-2.5">
-          <FileText size={15} style="color: var(--accent);" />
-          <span>All Notes</span>
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+            <FileText size={15} style="color: var(--accent);" />
+          </span>
+          <span class="min-w-0 flex-1 truncate text-left">All Notes</span>
         </div>
-        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md" style="color: var(--text-tertiary);">
-          {appState.allCount || appState.notes.length}
+        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0" style="color: var(--text-tertiary);">
+          {appState.allCount}
         </span>
       </button>
 
       <!-- Pinned -->
       <button
         onclick={() => appState.selectSmartFolder('pinned')}
-        class="w-full h-8 px-3 py-2 rounded-xl gap-2.5 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isPinnedActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+        class="w-full min-h-8 px-3 py-1.5 rounded-xl gap-2 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isPinnedActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
         style={isPinnedActive
           ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
           : 'color: var(--text-primary);'}
       >
-        <div class="flex items-center gap-2.5">
-          <Pin size={15} style="color: var(--accent);" />
-          <span>Pinned</span>
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+            <Pin size={15} style="color: var(--accent);" />
+          </span>
+          <span class="min-w-0 flex-1 truncate text-left">Pinned</span>
         </div>
-        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md" style="color: var(--text-tertiary);">
+        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0" style="color: var(--text-tertiary);">
           {appState.pinnedCount}
         </span>
       </button>
@@ -317,16 +486,18 @@
       <!-- Checklists -->
       <button
         onclick={() => appState.selectSmartFolder('checklist')}
-        class="w-full h-8 px-3 py-2 rounded-xl gap-2.5 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isChecklistActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+        class="w-full min-h-8 px-3 py-1.5 rounded-xl gap-2 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isChecklistActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
         style={isChecklistActive
           ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
           : 'color: var(--text-primary);'}
       >
-        <div class="flex items-center gap-2.5">
-          <CheckSquare size={15} style="color: var(--accent);" />
-          <span>Checklists</span>
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+            <CheckSquare size={15} style="color: var(--accent);" />
+          </span>
+          <span class="min-w-0 flex-1 truncate text-left">Checklists</span>
         </div>
-        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md" style="color: var(--text-tertiary);">
+        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0" style="color: var(--text-tertiary);">
           {appState.checklistCount}
         </span>
       </button>
@@ -334,16 +505,18 @@
       <!-- Recently Deleted -->
       <button
         onclick={() => appState.selectSmartFolder('trash')}
-        class="w-full h-8 px-3 py-2 rounded-xl gap-2.5 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isTrashActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+        class="w-full min-h-8 px-3 py-1.5 rounded-xl gap-2 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isTrashActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
         style={isTrashActive
           ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
           : 'color: var(--text-primary);'}
       >
-        <div class="flex items-center gap-2.5">
-          <Trash2 size={15} style="color: var(--text-tertiary);" />
-          <span>Recently Deleted</span>
+        <div class="flex items-center gap-2 min-w-0 flex-1">
+          <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+            <Trash2 size={15} style="color: var(--text-tertiary);" />
+          </span>
+          <span class="min-w-0 flex-1 truncate text-left">Recently Deleted</span>
         </div>
-        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md" style="color: var(--text-tertiary);">
+        <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0" style="color: var(--text-tertiary);">
           {appState.trashCount}
         </span>
       </button>
@@ -394,13 +567,15 @@
               use:autoFocus
             />
             <button
-              onmousedown={(e) => {
-                e.preventDefault();
+              type="button"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => {
                 showNewFolderInput = false;
                 newFolderName = '';
               }}
               class="p-0.5 rounded text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
               title="Cancel"
+              aria-label="Cancel new folder"
             >
               <X size={12} />
             </button>
@@ -411,7 +586,7 @@
       {#each appState.folders as folder (folder.id)}
         {@const isFolderActive = appState.selectedFolderId === folder.id && !appState.selectedTag && !appState.searchQuery}
         <div
-          class="group w-full h-8 px-2.5 py-1.5 rounded-xl mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isFolderActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+          class="group w-full min-h-8 px-3 py-1.5 rounded-xl gap-2 mb-1 flex items-center justify-between text-xs font-medium transition-all cursor-pointer {isFolderActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
           style={isFolderActive
             ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
             : 'color: var(--text-primary);'}
@@ -419,11 +594,17 @@
           role="button"
           tabindex="0"
           onkeydown={(e) => {
-            if (e.key === 'Enter') appState.selectFolder(folder.id);
+            if (e.target !== e.currentTarget) return;
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              appState.selectFolder(folder.id);
+            }
           }}
         >
-          <div class="flex items-center gap-2.5 overflow-hidden">
-            <FolderIcon size={14} style="color: var(--accent);" class="shrink-0" />
+          <div class="flex items-center gap-2 min-w-0 flex-1">
+            <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+              <FolderIcon size={14} style="color: var(--accent);" />
+            </span>
             {#if editingFolderId === folder.id}
               <input
                 type="text"
@@ -433,7 +614,7 @@
                   if (e.key === 'Escape') editingFolderId = null;
                 }}
                 onblur={() => handleRenameFolder(folder.id)}
-                class="px-2 py-0.5 text-xs rounded-md border outline-none w-28"
+                class="px-2 py-0.5 text-xs rounded-md border outline-none w-full flex-1 min-w-0"
                 style="background-color: var(--bg-input); border-color: var(--accent); color: var(--text-primary);"
                 onclick={(e) => e.stopPropagation()}
                 use:autoFocus
@@ -443,34 +624,36 @@
             {/if}
           </div>
 
-          <div class="relative flex items-center justify-end shrink-0 min-w-[44px] h-5">
-            <span
-              class="text-[11px] font-semibold transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0"
-              style="color: var(--text-tertiary);"
-            >
-              {folder.note_count || 0}
-            </span>
-            <div class="absolute right-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
-              <button
-                onclick={(e) => {
-                  e.stopPropagation();
-                  editingFolderId = folder.id;
-                  editFolderName = folder.name;
-                }}
-                class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                title="Rename folder"
+          {#if editingFolderId !== folder.id}
+            <div class="relative flex items-center justify-end shrink-0 min-w-[44px] h-5">
+              <span
+                class="text-[11px] font-semibold transition-opacity duration-150 group-hover:opacity-0 group-focus-within:opacity-0"
+                style="color: var(--text-tertiary);"
               >
-                <Edit2 size={12} style="color: var(--text-secondary);" />
-              </button>
-              <button
-                onclick={(e) => handleDeleteFolder(folder.id, e)}
-                class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
-                title="Delete folder"
-              >
-                <X size={12} style="color: var(--text-secondary);" />
-              </button>
+                {folder.note_count || 0}
+              </span>
+              <div class="absolute right-0 flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150">
+                <button
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    editingFolderId = folder.id;
+                    editFolderName = folder.name;
+                  }}
+                  class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  title="Rename folder"
+                >
+                  <Edit2 size={12} style="color: var(--text-secondary);" />
+                </button>
+                <button
+                  onclick={(e) => handleDeleteFolder(folder.id, e)}
+                  class="p-1 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer focus-visible:opacity-100 focus-visible:ring-1 focus-visible:ring-[var(--accent)]"
+                  title="Delete folder"
+                >
+                  <X size={12} style="color: var(--text-secondary);" />
+                </button>
+              </div>
             </div>
-          </div>
+          {/if}
         </div>
       {/each}
     </div>
@@ -510,13 +693,15 @@
               use:autoFocus
             />
             <button
-              onmousedown={(e) => {
-                e.preventDefault();
+              type="button"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => {
                 showNewTagInput = false;
                 newTagName = '';
               }}
               class="p-0.5 rounded text-[var(--text-tertiary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
               title="Cancel"
+              aria-label="Cancel new tag"
             >
               <X size={12} />
             </button>
@@ -528,8 +713,8 @@
               {#each TAG_COLORS as col}
                 <button
                   type="button"
-                  onmousedown={(e) => {
-                    e.preventDefault();
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => {
                     newTagColor = col;
                   }}
                   class="w-3.5 h-3.5 rounded-full transition-all cursor-pointer {newTagColor === col ? 'ring-2 ring-offset-1 ring-[var(--accent)] scale-110' : 'hover:scale-110 opacity-75 hover:opacity-100'}"
@@ -542,10 +727,8 @@
 
             <button
               type="button"
-              onmousedown={(e) => {
-                e.preventDefault();
-                handleCreateTag();
-              }}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={handleCreateTag}
               class="px-2.5 py-0.5 rounded-md text-[11px] font-semibold text-white bg-[var(--accent)] hover:brightness-105 transition cursor-pointer shadow-2xs"
             >
               Add
@@ -554,28 +737,29 @@
         </div>
       {/if}
 
-      {#each appState.tags as tag, tagIndex (tag.id)}
+      {#each appState.tags as tag (tag.id)}
         {@const isTagActive = appState.selectedTag === tag.name && !appState.selectedFolderId && !appState.searchQuery}
-        {@const isNearBottom = tagIndex >= appState.tags.length - 2}
         <div
-          class="group/tag relative mb-1 flex items-center justify-between rounded-xl transition-all {isTagActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
+          class="group/tag relative min-h-8 px-3 py-1.5 gap-2 mb-1 flex items-center justify-between rounded-xl transition-all {isTagActive ? 'font-semibold shadow-2xs' : 'hover:bg-[var(--bg-sidebar-hover)]'}"
           style={isTagActive
             ? 'background-color: var(--bg-sidebar-active); color: var(--accent-text);'
             : 'color: var(--text-primary);'}
         >
           <button
             onclick={() => appState.selectTag(tag.name)}
-            class="flex-1 min-w-0 h-8 pl-3 pr-1.5 flex items-center gap-2.5 text-xs font-medium cursor-pointer text-left overflow-hidden"
+            class="flex-1 min-w-0 flex items-center gap-2 text-xs font-medium cursor-pointer text-left overflow-hidden"
             title={`Filter notes with #${tag.name}`}
             aria-label={`Tag #${tag.name}, ${tag.note_count || 0} notes`}
             aria-current={isTagActive ? "true" : undefined}
           >
-            <span class="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs" style="background-color: {tag.color || 'var(--accent)'};"></span>
-            <span class="truncate">#{tag.name}</span>
+            <span class="w-4 h-4 shrink-0 flex items-center justify-center">
+              <span class="w-2.5 h-2.5 rounded-full shadow-xs" style="background-color: {tag.color || 'var(--accent)'};"></span>
+            </span>
+            <span class="min-w-0 flex-1 truncate">#{tag.name}</span>
           </button>
 
           <!-- Trailing area: Count on idle, action button cleanly swaps in on hover/focus/menu-open without collision -->
-          <div class="relative flex items-center justify-end shrink-0 min-w-[28px] h-6 pr-1.5">
+          <div class="relative flex items-center justify-end shrink-0 min-w-[28px] h-6">
             <span
               class="text-[11px] font-semibold px-1 rounded transition-opacity duration-150 {activeTagMenuId === tag.id ? 'opacity-0' : 'group-hover/tag:opacity-0 group-focus-within/tag:opacity-0'}"
               style="color: var(--text-tertiary);"
@@ -585,12 +769,8 @@
 
             <!-- Tag Actions Overflow Menu Button -->
             <button
-              onclick={(e) => {
-                e.stopPropagation();
-                activeTagMenuId = activeTagMenuId === tag.id ? null : tag.id;
-                showColorPickerForTag = null;
-              }}
-              class="absolute right-1.5 w-6 h-6 flex items-center justify-center rounded-lg transition-opacity duration-150 cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-black/10 dark:hover:bg-white/10 {activeTagMenuId === tag.id ? 'opacity-100' : 'opacity-0 group-hover/tag:opacity-100 group-focus-within/tag:opacity-100 focus-visible:opacity-100'}"
+              onclick={(e) => toggleTagMenu(tag.id, e)}
+              class="absolute right-0 w-6 h-6 flex items-center justify-center rounded-lg transition-opacity duration-150 cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--text-primary)] hover:bg-black/10 dark:hover:bg-white/10 {activeTagMenuId === tag.id ? 'opacity-100' : 'opacity-0 group-hover/tag:opacity-100 group-focus-within/tag:opacity-100 focus-visible:opacity-100'}"
               title="Tag actions"
               aria-label={`Actions for tag ${tag.name}`}
               aria-expanded={activeTagMenuId === tag.id}
@@ -598,89 +778,104 @@
               <MoreHorizontal size={14} />
             </button>
           </div>
-
-          <!-- Dropdown Popover Menu -->
-          {#if activeTagMenuId === tag.id}
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <div
-              class="absolute right-0 {isNearBottom ? 'bottom-full mb-1' : 'top-full mt-1'} w-44 rounded-xl border shadow-xl p-1 z-50 backdrop-blur-md text-xs"
-              style="background-color: var(--bg-modal); border-color: var(--border);"
-              onclick={(e) => e.stopPropagation()}
-              onkeydown={(e) => { if (e.key === 'Escape') { activeTagMenuId = null; showColorPickerForTag = null; } }}
-              role="menu"
-              tabindex="-1"
-            >
-              <button
-                onclick={() => {
-                  editingTag = tag;
-                  editTagName = tag.name;
-                  editTagColor = tag.color || '#8b5cf6';
-                  editTagError = '';
-                  activeTagMenuId = null;
-                  showColorPickerForTag = null;
-                }}
-                class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors text-left cursor-pointer"
-                style="color: var(--text-primary);"
-                role="menuitem"
-                use:autoFocus
-              >
-                <Edit2 size={13} style="color: var(--accent);" />
-                <span>Edit tag name</span>
-              </button>
-              <button
-                onclick={() => {
-                  showColorPickerForTag = showColorPickerForTag === tag.id ? null : tag.id;
-                }}
-                class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors text-left cursor-pointer"
-                style="color: var(--text-primary);"
-                role="menuitem"
-              >
-                <div class="flex items-center gap-2">
-                  <Palette size={13} style="color: var(--accent);" />
-                  <span>Change color</span>
-                </div>
-                <span class="text-[10px] text-[var(--text-tertiary)]">{showColorPickerForTag === tag.id ? '▾' : '▸'}</span>
-              </button>
-
-              {#if showColorPickerForTag === tag.id}
-                <div class="px-2 py-1.5 flex items-center gap-1.5 flex-wrap border-t border-b border-[var(--border-subtle)] bg-black/5 dark:bg-white/5 rounded-md my-0.5">
-                  {#each TAG_COLORS as col}
-                    <button
-                      type="button"
-                      onclick={async () => {
-                        await appState.updateTag(tag.id, undefined, col);
-                        activeTagMenuId = null;
-                        showColorPickerForTag = null;
-                      }}
-                      class="w-4 h-4 rounded-full transition-transform hover:scale-125 cursor-pointer shadow-xs {tag.color === col ? 'ring-2 ring-offset-1 ring-[var(--accent)] scale-110' : ''}"
-                      style="background-color: {col};"
-                      title={col}
-                      aria-label={`Select color ${col}`}
-                    ></button>
-                  {/each}
-                </div>
-              {/if}
-
-              <button
-                onclick={() => {
-                  handleDeleteTag(tag);
-                  activeTagMenuId = null;
-                  showColorPickerForTag = null;
-                }}
-                class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors text-left text-red-600 dark:text-red-400 cursor-pointer"
-                style="color: #ef4444;"
-                role="menuitem"
-              >
-                <Trash2 size={13} />
-                <span>Delete tag</span>
-              </button>
-            </div>
-          {/if}
         </div>
       {/each}
     </div>
   </div>
 </aside>
+
+<!-- Floating Tag Context Menu (fixed + viewport-clamped outside scroll container) -->
+{#if activeTagMenuId}
+  {@const activeTag = appState.tags.find((t) => t.id === activeTagMenuId)}
+  {#if activeTag}
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      use:clampTagMenu
+      class="fixed w-44 rounded-xl border shadow-xl p-1 z-50 backdrop-blur-md text-xs"
+      style="top: {tagMenuPos.y}px; left: {tagMenuPos.x}px; background-color: var(--bg-modal); border-color: var(--border);"
+      onclick={(e) => e.stopPropagation()}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          closeAllMenus(true);
+        }
+      }}
+      role="menu"
+      tabindex="-1"
+    >
+      <button
+        onclick={() => {
+          editingTag = activeTag;
+          editTagName = activeTag.name;
+          editTagColor = activeTag.color || '#8b5cf6';
+          editTagError = '';
+          closeAllMenus(false);
+        }}
+        class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors text-left cursor-pointer"
+        style="color: var(--text-primary);"
+        role="menuitem"
+        use:autoFocus
+      >
+        <Edit2 size={13} style="color: var(--accent);" />
+        <span>Edit tag name</span>
+      </button>
+      <button
+        onclick={() => {
+          showColorPickerForTag = showColorPickerForTag === activeTag.id ? null : activeTag.id;
+        }}
+        class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors text-left cursor-pointer"
+        style="color: var(--text-primary);"
+        role="menuitem"
+      >
+        <div class="flex items-center gap-2">
+          <Palette size={13} style="color: var(--accent);" />
+          <span>Change color</span>
+        </div>
+        <span class="text-[10px] text-[var(--text-tertiary)]">{showColorPickerForTag === activeTag.id ? '▾' : '▸'}</span>
+      </button>
+
+      {#if showColorPickerForTag === activeTag.id}
+        <div class="px-2 py-1.5 flex items-center gap-1.5 flex-wrap border-t border-b border-[var(--border-subtle)] bg-black/5 dark:bg-white/5 rounded-md my-0.5">
+          {#each TAG_COLORS as col}
+            <button
+              type="button"
+              onclick={async () => {
+                try {
+                  await appState.updateTag(activeTag.id, undefined, col);
+                  closeAllMenus(true);
+                } catch (e) {
+                  console.error('Failed to update tag color:', e);
+                  appState.pushToast({
+                    type: 'error',
+                    message: 'Failed to update tag color.',
+                    detail: getErrMsg(e, 'Could not update tag color.'),
+                  });
+                }
+              }}
+              class="w-4 h-4 rounded-full transition-transform hover:scale-125 cursor-pointer shadow-xs {activeTag.color === col ? 'ring-2 ring-offset-1 ring-[var(--accent)] scale-110' : ''}"
+              style="background-color: {col};"
+              title={col}
+              aria-label={`Select color ${col}`}
+            ></button>
+          {/each}
+        </div>
+      {/if}
+
+      <button
+        onclick={() => {
+          handleDeleteTag(activeTag);
+          closeAllMenus(false);
+        }}
+        class="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors text-left text-red-600 dark:text-red-400 cursor-pointer"
+        style="color: #ef4444;"
+        role="menuitem"
+      >
+        <Trash2 size={13} />
+        <span>Delete tag</span>
+      </button>
+    </div>
+  {/if}
+{/if}
 
 <!-- Edit Tag Dialog -->
 {#if editingTag}
@@ -736,7 +931,7 @@
             />
           </div>
           {#if editTagError}
-            <p class="text-[11px] text-red-500 mt-1 font-medium">{editTagError}</p>
+            <p role="alert" class="text-[11px] text-red-500 mt-1 font-medium">{editTagError}</p>
           {/if}
         </div>
 
@@ -786,11 +981,12 @@
 
 <!-- Delete Tag Confirmation Dialog -->
 {#if deletingTag}
+  {@const tagNoteCount = deletingTag.note_count || 0}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/45 backdrop-blur-sm select-none"
-    onclick={() => (deletingTag = null)}
-    onkeydown={(e) => handleTrapKeydown(e, deleteTagModalRef, () => (deletingTag = null))}
+    onclick={() => { if (!isDeletingTag) deletingTag = null; }}
+    onkeydown={(e) => handleTrapKeydown(e, deleteTagModalRef, () => { if (!isDeletingTag) deletingTag = null; })}
     role="dialog"
     aria-modal="true"
     tabindex="-1"
@@ -815,16 +1011,21 @@
       </div>
 
       <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">
-        This will remove the tag association from <strong>{deletingTag.note_count || 0}</strong> notes.
+        This will remove the tag association from <strong>{tagNoteCount}</strong> {tagNoteCount === 1 ? 'note' : 'notes'}.
         <br /><br />
         <span class="font-medium text-emerald-600 dark:text-emerald-400">Note records will NOT be deleted.</span>
       </p>
 
+      {#if deleteTagError}
+        <p role="alert" class="text-[11px] text-red-500 font-medium">{deleteTagError}</p>
+      {/if}
+
       <div class="flex items-center justify-end gap-2.5 pt-4 border-t mt-1" style="border-color: var(--border);">
         <button
           type="button"
+          disabled={isDeletingTag}
           onclick={() => (deletingTag = null)}
-          class="px-3.5 py-1.5 rounded-xl text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          class="px-3.5 py-1.5 rounded-xl text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-40 disabled:cursor-not-allowed"
           style="color: var(--text-secondary);"
           use:autoFocus
         >
@@ -832,10 +1033,11 @@
         </button>
         <button
           type="button"
+          disabled={isDeletingTag}
           onclick={handleConfirmDeleteTag}
-          class="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-red-600 hover:bg-red-700 transition cursor-pointer shadow-xs"
+          class="px-4 py-1.5 rounded-xl text-xs font-semibold text-white bg-red-600 hover:bg-red-700 transition cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
         >
-          Delete Tag
+          {isDeletingTag ? 'Deleting...' : 'Delete Tag'}
         </button>
       </div>
     </div>

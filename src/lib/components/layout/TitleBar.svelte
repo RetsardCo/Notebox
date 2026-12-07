@@ -17,13 +17,15 @@
 
   async function handleClose(e: MouseEvent) {
     e.stopPropagation();
-    if (isTauri) {
-      try {
-        const { getCurrentWindow } = await import('@tauri-apps/api/window');
-        await getCurrentWindow().close();
-      } catch (err) {
-        console.error('Failed to close window:', err);
-      }
+    try {
+      await appState.requestAppClose('titlebar', () => appState.flushOnClose());
+    } catch (err) {
+      console.error('Failed to close window:', err);
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to close window.',
+        detail: typeof err === 'string' ? err : (err as Error)?.message || String(err),
+      });
     }
   }
 
@@ -35,6 +37,11 @@
         await getCurrentWindow().minimize();
       } catch (err) {
         console.error('Failed to minimize window:', err);
+        appState.pushToast({
+          type: 'error',
+          message: 'Failed to minimize window.',
+          detail: typeof err === 'string' ? err : (err as Error)?.message || String(err),
+        });
       }
     }
   }
@@ -47,6 +54,11 @@
         await getCurrentWindow().toggleMaximize();
       } catch (err) {
         console.error('Failed to toggle maximize window:', err);
+        appState.pushToast({
+          type: 'error',
+          message: 'Failed to resize window.',
+          detail: typeof err === 'string' ? err : (err as Error)?.message || String(err),
+        });
       }
     }
   }
@@ -87,7 +99,7 @@
         aria-label="Close Window"
       >
         <span class="w-2.5 h-2.5 rounded-full bg-[#ff5f56] border border-[#e0443e] flex items-center justify-center relative shadow-2xs hover:brightness-105 active:scale-90 transition-transform">
-          <span class="opacity-0 group-hover/dots:opacity-100 text-[8px] font-bold text-[#4a0002] transition-opacity leading-none">✕</span>
+          <span class="opacity-0 group-hover/dots:opacity-100 group-focus-within/dots:opacity-100 text-[8px] font-bold text-[#4a0002] transition-opacity leading-none">✕</span>
         </span>
       </button>
 
@@ -99,7 +111,7 @@
         aria-label="Minimize Window"
       >
         <span class="w-2.5 h-2.5 rounded-full bg-[#ffbd2e] border border-[#dea123] flex items-center justify-center relative shadow-2xs hover:brightness-105 active:scale-90 transition-transform">
-          <span class="opacity-0 group-hover/dots:opacity-100 text-[10px] font-bold text-[#563600] transition-opacity leading-none">−</span>
+          <span class="opacity-0 group-hover/dots:opacity-100 group-focus-within/dots:opacity-100 text-[10px] font-bold text-[#563600] transition-opacity leading-none">−</span>
         </span>
       </button>
 
@@ -111,7 +123,7 @@
         aria-label="Maximize Window"
       >
         <span class="w-2.5 h-2.5 rounded-full bg-[#27c93f] border border-[#1aab29] flex items-center justify-center relative shadow-2xs hover:brightness-105 active:scale-90 transition-transform">
-          <span class="opacity-0 group-hover/dots:opacity-100 text-[9px] font-bold text-[#08480e] transition-opacity leading-none">+</span>
+          <span class="opacity-0 group-hover/dots:opacity-100 group-focus-within/dots:opacity-100 text-[9px] font-bold text-[#08480e] transition-opacity leading-none">+</span>
         </span>
       </button>
     </div>
@@ -135,7 +147,7 @@
   <!-- Center Area: Active Note Title / Breadcrumb (Draggable) with tooltip -->
   <div class="flex-1 flex items-center justify-center px-4 overflow-hidden pointer-events-none">
     <span
-      class="text-xs font-medium truncate max-w-sm pointer-events-auto"
+      class="text-xs font-medium truncate max-w-sm"
       style="color: var(--text-secondary);"
       title={appState.activeTab ? `${appState.activeTab.title || 'Untitled Note'} — Notebox` : 'Notebox'}
     >
@@ -206,12 +218,12 @@
 
       <!-- Palette Dropdown Popover (Exact 6 curated themes from Image 1) -->
       {#if showThemePicker}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div
           class="theme-picker-popover absolute top-full right-0 mt-2 w-72 rounded-2xl border shadow-xl p-2 z-50 backdrop-blur-md"
           style="background-color: var(--bg-modal); border-color: var(--border);"
           onclick={(e) => e.stopPropagation()}
-          onkeydown={(e) => { if (e.key === 'Escape') showThemePicker = false; }}
           role="dialog"
           tabindex="-1"
           aria-label="Color Palette Library"

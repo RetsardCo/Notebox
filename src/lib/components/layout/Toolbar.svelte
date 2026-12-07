@@ -19,7 +19,6 @@
     Share2,
     Pin,
     Lock,
-    WrapText,
     ChevronLeft,
     ChevronRight,
   } from '@lucide/svelte';
@@ -83,7 +82,7 @@
 
   let activeNote = $derived(
     appState.activeTab?.note_id
-      ? appState.notes.find((n) => n.id === appState.activeTab?.note_id) || null
+      ? (appState.activeNoteRecord ?? appState.getNoteRecord(appState.activeTab.note_id))
       : null,
   );
 </script>
@@ -105,21 +104,31 @@
       </button>
     {/if}
 
-    <div
-      bind:this={leftScrollEl}
-      onwheel={handleToolbarWheel}
-      onscroll={checkOverflow}
-      onfocusin={handleToolbarFocusIn}
-      class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
-    >
-    <!-- Heading / Style Dropdown -->
-    <select
-      value={appState.activeFormatting.heading}
-      onchange={(e) => onCommand('heading', (e.target as HTMLSelectElement).value)}
-      class="h-7 text-[11px] font-semibold rounded-lg px-2 mr-1 outline-none cursor-pointer border shadow-xs transition-colors shrink-0"
-      style="background-color: var(--bg-input); border-color: var(--border); color: var(--text-primary);"
-      title="Text Style"
-    >
+    <div class="relative flex-1 min-w-0 flex items-center">
+      {#if hasOverflow && canScrollLeft}
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute left-0 top-0 bottom-0 w-4 z-10"
+          style="background: linear-gradient(to right, var(--bg-toolbar), transparent);"
+        ></div>
+      {/if}
+
+      <div
+        bind:this={leftScrollEl}
+        onwheel={handleToolbarWheel}
+        onscroll={checkOverflow}
+        onfocusin={handleToolbarFocusIn}
+        class="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto no-scrollbar scroll-smooth"
+      >
+      <!-- Heading / Style Dropdown -->
+      <select
+        value={appState.activeFormatting.heading}
+        onchange={(e) => onCommand('heading', (e.target as HTMLSelectElement).value)}
+        class="h-7 text-[11px] font-semibold rounded-lg px-2 mr-1 max-w-[92px] @[540px]:max-w-none truncate outline-none cursor-pointer border shadow-xs transition-colors shrink-0"
+        style="background-color: var(--bg-input); border-color: var(--border); color: var(--text-primary);"
+        title="Text Style"
+        aria-label="Text Style"
+      >
       <option value="p">Paragraph</option>
       <option value="1">Heading 1</option>
       <option value="2">Heading 2</option>
@@ -291,6 +300,15 @@
     >
       <Minus size={14} />
     </button>
+      </div>
+
+      {#if hasOverflow && canScrollRight}
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute right-0 top-0 bottom-0 w-4 z-10"
+          style="background: linear-gradient(to left, var(--bg-toolbar), transparent);"
+        ></div>
+      {/if}
     </div>
 
     {#if hasOverflow && canScrollRight}
@@ -307,25 +325,13 @@
 
   <!-- Right Utility Tools -->
   <div class="flex items-center gap-1 shrink-0 pl-1 border-l" style="border-color: var(--border-subtle);">
-    <!-- Word wrap toggle -->
-    <button
-      onclick={() => {
-        appState.wordWrap = !appState.wordWrap;
-        appState.scheduleSessionSave();
-      }}
-      class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer {appState.wordWrap ? 'text-[var(--accent)] font-medium' : 'text-[var(--text-tertiary)]'}"
-      title="Toggle Word Wrap"
-      aria-label="Toggle Word Wrap"
-    >
-      <WrapText size={14} />
-    </button>
-
     <!-- Find & Replace -->
     <button
       onclick={() => (appState.findReplaceOpen = !appState.findReplaceOpen)}
       class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer {appState.findReplaceOpen ? 'text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}"
       title="Find & Replace (Ctrl+H)"
       aria-label="Find and Replace"
+      aria-pressed={appState.findReplaceOpen}
     >
       <Search size={14} />
     </button>
@@ -337,6 +343,7 @@
         class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer {activeNote.pinned ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
         title={activeNote.pinned ? 'Unpin Note' : 'Pin Note'}
         aria-label={activeNote.pinned ? 'Unpin Note' : 'Pin Note'}
+        aria-pressed={activeNote.pinned}
       >
         <Pin size={14} class={activeNote.pinned ? 'fill-current' : ''} />
       </button>
@@ -344,13 +351,14 @@
       <!-- Lock note -->
       <button
         onclick={() => {
-          appState.targetNoteForPassword = activeNote;
+          appState.targetNoteForPassword = 'preview' in activeNote ? activeNote : { ...activeNote, preview: '' };
           appState.passwordModalMode = activeNote.locked ? 'remove_lock' : 'lock';
           appState.passwordModalOpen = true;
         }}
         class="w-7 h-7 flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 active:scale-95 transition-all cursor-pointer {activeNote.locked ? 'text-[var(--accent)]' : 'text-[var(--text-tertiary)] hover:text-[var(--text-primary)]'}"
         title={activeNote.locked ? 'Remove Password Lock' : 'Lock Note'}
         aria-label={activeNote.locked ? 'Remove Password Lock' : 'Lock Note'}
+        aria-pressed={activeNote.locked}
       >
         <Lock size={14} />
       </button>

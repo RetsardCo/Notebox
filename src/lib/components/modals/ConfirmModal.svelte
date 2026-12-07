@@ -7,18 +7,22 @@
   let confirmButtonRef = $state<HTMLButtonElement | null>(null);
 
   $effect(() => {
-    if (appState.confirmModalOpen) {
-      // Focus safe button (Cancel button for destructive actions, Confirm button otherwise)
-      setTimeout(() => {
-        if (appState.confirmOptions?.destructive && cancelButtonRef) {
-          cancelButtonRef?.focus();
-        } else if (confirmButtonRef) {
-          confirmButtonRef.focus();
-        } else {
-          cancelButtonRef?.focus();
-        }
-      }, 50);
-    }
+    const isOpen = appState.confirmModalOpen;
+    const opts = appState.confirmOptions;
+    if (!isOpen || !opts) return;
+
+    // Focus safe button (Cancel button for destructive actions, Confirm button otherwise)
+    const timer = setTimeout(() => {
+      if (opts.destructive && cancelButtonRef) {
+        cancelButtonRef?.focus();
+      } else if (confirmButtonRef) {
+        confirmButtonRef.focus();
+      } else {
+        cancelButtonRef?.focus();
+      }
+    }, 50);
+
+    return () => clearTimeout(timer);
   });
 
   function handleKeydown(e: KeyboardEvent) {

@@ -445,5 +445,322 @@ mod tests {
         ).unwrap();
         assert_eq!(restored_fid, None, "Restored note whose folder was deleted must fall back to NULL");
     }
+
+    #[test]
+    fn test_session_density_zoom_sort_serde_and_theme_default() {
+        let legacy: SessionState = serde_json::from_str(r#"{"tabs":[]}"#).expect("Legacy session deserialize failed");
+        assert_eq!(legacy.theme, "lavender");
+        assert_eq!(legacy.density, "comfortable");
+        assert_eq!(legacy.zoom_level, None);
+        assert_eq!(legacy.sort_by, None);
+
+        let full_json = r#"{
+            "tabs": [],
+            "active_tab_id": null,
+            "selected_folder_id": null,
+            "selected_tag": null,
+            "selected_smart_folder": "all",
+            "density": "compact",
+            "zoom_level": 125,
+            "sort_by": "title"
+        }"#;
+        let parsed: SessionState = serde_json::from_str(full_json).expect("Full session deserialize failed");
+        assert_eq!(parsed.density, "compact");
+        assert_eq!(parsed.zoom_level, Some(125));
+        assert_eq!(parsed.sort_by.as_deref(), Some("title"));
+    }
+
+    #[test]
+    fn test_lock_note_redacts_preview_and_session_scrubs_locked_tabs() {
+        use notebox_lib::commands::notes::{create_note_core, get_notes_core, lock_note_core, read_note_core, unlock_note_core};
+        use notebox_lib::commands::session::{get_session_core, save_session_core};
+        use notebox_lib::models::TabState;
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("Failed to init database");
+        let keys = Mutex::new(HashMap::new());
+
+        let created = create_note_core(
+            &db,
+            None,
+            Some("Secret Plan".to_string()),
+            Some("Top secret nuclear launch snacks".to_string()),
+        )
+        .expect("Failed to create note");
+
+        lock_note_core(&db, &keys, created.id.clone(), "pass1234".to_string()).expect("Lock failed");
+
+        // Key must NOT be cached in unlocked_keys after locking
+        assert!(!keys.lock().unwrap().contains_key(&created.id));
+
+        // get_notes must redact preview for locked notes
+        let listed = get_notes_core(&db, None, None, Some("all".to_string()), None).expect("get_notes failed");
+        let found = listed.iter().find(|n| n.id == created.id).expect("Locked note missing from list");
+        assert!(found.locked);
+        assert_eq!(found.preview, "");
+
+        // read_note while locked must return placeholder, not plaintext
+        let locked_read = read_note_core(&db, &keys, created.id.clone()).expect("read_note failed");
+        assert!(locked_read.content.starts_with("[LOCKED NOTE]"));
+
+        // save_session must scrub locked note plaintext before writing session.json
+        let session = SessionState {
+            tabs: vec![
+                TabState {
+                    id: "t-locked".to_string(),
+                    note_id: Some(created.id.clone()),
+                    title: "Secret Plan".to_string(),
+                    content: "Decrypted secret leaked".to_string(),
+                    is_dirty: true,
+                    cursor_line: 1,
+                    cursor_ch: 1,
+                    scroll_top: 0.0,
+                },
+                TabState {
+                    id: "t-scratch".to_string(),
+                    note_id: None,
+                    title: "Scratch".to_string(),
+                    content: "Public scratch content".to_string(),
+                    is_dirty: true,
+                    cursor_line: 1,
+                    cursor_ch: 1,
+                    scroll_top: 0.0,
+                },
+            ],
+            active_tab_id: Some("t-locked".to_string()),
+            sidebar_width: 240,
+            note_list_width: 300,
+            sidebar_collapsed: false,
+            note_list_collapsed: false,
+            selected_folder_id: None,
+            selected_tag: None,
+            selected_smart_folder: Some("all".to_string()),
+            theme: "lavender".to_string(),
+            view_mode: "list".to_string(),
+            word_wrap: true,
+            font_size: 15,
+            startup_view: "all".to_string(),
+            confirm_tag_delete: true,
+            confirm_permanent_delete: true,
+            density: "comfortable".to_string(),
+            zoom_level: Some(100),
+            sort_by: Some("updated".to_string()),
+        };
+        save_session_core(&db, session).expect("save_session failed");
+
+        let raw_session_disk = fs::read_to_string(dir.path().join(".notebox/session.json")).unwrap();
+        assert!(!raw_session_disk.contains("Decrypted secret leaked"));
+        assert!(raw_session_disk.contains("Public scratch content"));
+
+        let loaded = get_session_core(&db).expect("get_session failed").expect("Missing session");
+        assert_eq!(loaded.tabs[0].content, "");
+        assert!(!loaded.tabs[0].is_dirty);
+        assert_eq!(loaded.tabs[1].content, "Public scratch content");
+
+        // Unlocking returns decrypted content
+        let unlocked = unlock_note_core(&db, &keys, created.id.clone(), "pass1234".to_string()).expect("Unlock failed");
+        assert_eq!(unlocked.content, "Top secret nuclear launch snacks");
+    }
+
+    #[test]
+    fn test_folder_uniqueness_sanitization_and_safe_delete() {
+        use notebox_lib::commands::folders::{create_folder_core, delete_folder_core, rename_folder_core};
+        use notebox_lib::commands::notes::create_note_core;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let vault = dir.path().to_path_buf();
+        let db = Database::new(vault.clone()).expect("Failed to init database");
+
+        // Reject path traversal and invalid chars
+        assert!(create_folder_core(&db, "../escape".to_string(), None, None).is_err());
+        assert!(create_folder_core(&db, "a/b".to_string(), None, None).is_err());
+        assert!(create_folder_core(&db, "   ".to_string(), None, None).is_err());
+
+        // Seeded "Personal" exists; case-insensitive duplicate must fail
+        assert!(create_folder_core(&db, "personal".to_string(), None, None).is_err());
+
+        let folder = create_folder_core(&db, "Projects".to_string(), None, None).expect("Create folder failed");
+        let note = create_note_core(&db, Some(folder.id.clone()), Some("Spec".to_string()), Some("Body".to_string()))
+            .expect("Create note in folder failed");
+
+        // Unrelated non-note file inside folder directory must survive delete_folder
+        let unrelated = vault.join("Projects/keep-me.txt");
+        fs::write(&unrelated, "do not wipe").unwrap();
+
+        // Renaming to existing "work" (case-insensitive) must fail
+        assert!(rename_folder_core(&db, folder.id.clone(), "work".to_string()).is_err());
+
+        delete_folder_core(&db, folder.id.clone()).expect("delete_folder failed");
+        assert!(unrelated.exists(), "delete_folder must never remove unrelated files");
+        assert!(vault.join(format!("{}.md", note.id)).exists(), "Note file must be moved to vault root");
+    }
+
+    #[test]
+    fn test_tag_case_insensitive_sync_and_no_resurrection_on_save() {
+        use notebox_lib::commands::notes::{create_note_core, save_note_core};
+        use notebox_lib::commands::tags::{delete_tag_core, get_tags_core, update_tag_core};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("Failed to init database");
+        let keys = Mutex::new(HashMap::new());
+
+        let note = create_note_core(
+            &db,
+            None,
+            Some("Tag Test".to_string()),
+            Some("Items #Alpha and #alpha and #Beta".to_string()),
+        )
+        .expect("Create note failed");
+
+        // Case-insensitive extraction creates only one Alpha + one Beta
+        let tags = get_tags_core(&db).expect("get_tags failed");
+        let alpha_matches: Vec<_> = tags.iter().filter(|t| t.name.eq_ignore_ascii_case("alpha")).collect();
+        assert_eq!(alpha_matches.len(), 1);
+        let alpha_id = alpha_matches[0].id.clone();
+
+        // Rename Alpha -> Gamma; inline #Alpha/#alpha must rewrite so save_note does not resurrect Alpha
+        update_tag_core(&db, alpha_id, Some("Gamma".to_string()), None).expect("update_tag failed");
+        let disk_after_rename = fs::read_to_string(dir.path().join(&note.file_path)).unwrap();
+        assert!(disk_after_rename.contains("#Gamma"));
+        assert!(!disk_after_rename.to_lowercase().contains("#alpha"));
+
+        save_note_core(&db, &keys, note.id.clone(), disk_after_rename, Some("Tag Test".to_string()))
+            .expect("save_note after rename failed");
+        let tags_after_save = get_tags_core(&db).expect("get_tags failed");
+        assert!(!tags_after_save.iter().any(|t| t.name.eq_ignore_ascii_case("alpha")));
+        assert!(tags_after_save.iter().any(|t| t.name == "Gamma"));
+
+        // Delete Beta; inline #Beta must be stripped so save_note does not resurrect Beta
+        let beta_id = tags_after_save.iter().find(|t| t.name == "Beta").unwrap().id.clone();
+        delete_tag_core(&db, beta_id).expect("delete_tag failed");
+        let disk_after_delete = fs::read_to_string(dir.path().join(&note.file_path)).unwrap();
+        assert!(!disk_after_delete.contains("#Beta"));
+
+        save_note_core(&db, &keys, note.id.clone(), disk_after_delete, Some("Tag Test".to_string()))
+            .expect("save_note after delete failed");
+        let tags_final = get_tags_core(&db).expect("get_tags failed");
+        assert!(!tags_final.iter().any(|t| t.name.eq_ignore_ascii_case("beta")));
+    }
+
+    #[test]
+    fn test_sync_checklist_flags_skips_locked_notes() {
+        use notebox_lib::commands::notes::{create_note_core, lock_note_core};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let db = Database::new(dir.path().to_path_buf()).expect("Failed to init database");
+        let keys = Mutex::new(HashMap::new());
+
+        let note = create_note_core(
+            &db,
+            None,
+            Some("Locked Checklist".to_string()),
+            Some("- [ ] Secret task".to_string()),
+        )
+        .expect("Create note failed");
+        assert!(note.has_checklist);
+
+        lock_note_core(&db, &keys, note.id.clone(), "secret123".to_string()).expect("Lock failed");
+        db.sync_checklist_flags();
+
+        let conn = db.lock();
+        let has_check: bool = conn
+            .query_row("SELECT has_checklist FROM notes WHERE id = ?1", [&note.id], |r| r.get(0))
+            .unwrap();
+        assert!(has_check, "sync_checklist_flags must not clear has_checklist on locked encrypted notes");
+    }
+
+    #[test]
+    fn test_error_propagation_missing_file_move_and_html_escape() {
+        use notebox_lib::commands::notes::{create_note_core, export_note_core, lock_note_core, move_note_core, read_note_core};
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+
+        let dir = tempdir().expect("Failed to create tempdir");
+        let vault = dir.path().to_path_buf();
+        let db = Database::new(vault.clone()).expect("Failed to init database");
+        let keys = Mutex::new(HashMap::new());
+
+        let xss_note = create_note_core(
+            &db,
+            None,
+            Some("<script>alert(1)</script>".to_string()),
+            Some("Body with <img onerror=alert(1)>".to_string()),
+        )
+        .expect("Create note failed");
+        let exported_html = export_note_core(&db, &keys, xss_note.id.clone(), "html".to_string())
+            .expect("Export HTML failed");
+        assert!(exported_html.contains("<title>&lt;script&gt;alert(1)&lt;/script&gt;</title>"));
+        assert!(!exported_html.contains("<script>alert(1)</script>"));
+        assert!(exported_html.contains("&lt;img onerror=alert(1)&gt;"));
+
+        // Removing .md on disk must make read_note, lock_note, and move_note fail without mutating DB
+        fs::remove_file(vault.join(&xss_note.file_path)).unwrap();
+        assert!(read_note_core(&db, &keys, xss_note.id.clone()).is_err());
+        assert!(lock_note_core(&db, &keys, xss_note.id.clone(), "pass1234".to_string()).is_err());
+
+        let folder_id: String = db.lock().query_row("SELECT id FROM folders LIMIT 1", [], |r| r.get(0)).unwrap();
+        assert!(move_note_core(&db, xss_note.id.clone(), Some(folder_id)).is_err());
+        let db_path_after: String = db.lock().query_row("SELECT file_path FROM notes WHERE id = ?1", [&xss_note.id], |r| r.get(0)).unwrap();
+        assert_eq!(db_path_after, xss_note.file_path, "DB file_path must stay unchanged when move fails");
+    }
+
+    #[test]
+    fn test_default_vault_path_honors_env_override() {
+        use notebox_lib::db::resolve_vault_path_with_override;
+        let resolved = resolve_vault_path_with_override(Some("C:\\temp\\isolated-notebox-vault"));
+        assert_eq!(resolved, std::path::PathBuf::from("C:\\temp\\isolated-notebox-vault"));
+
+        // Empty/whitespace override falls back to normal default resolution
+        let fallback = resolve_vault_path_with_override(Some("   "));
+        assert!(!fallback.as_os_str().is_empty());
+    }
+
+    #[test]
+    fn test_close_lifecycle_state_transitions_and_timeout_safety() {
+        use notebox_lib::{resolve_close_timeout_ms_from, CloseLifecycleState, CloseRequestAction};
+
+        // 1. Normal Alt+F4 -> duplicate close ignored -> ack neutralizes watchdog -> confirm allows OS close
+        let state = CloseLifecycleState::new();
+        assert_eq!(state.on_close_requested(), CloseRequestAction::StartFlush { epoch: 1 });
+        assert_eq!(state.on_close_requested(), CloseRequestAction::IgnoreDuplicate);
+        assert!(state.ack_close_flush(Some(1)));
+        assert!(!state.on_watchdog_timeout(1), "Acked close must not trigger unacked timeout");
+        state.confirm_close();
+        assert_eq!(state.on_close_requested(), CloseRequestAction::AllowImmediateClose);
+
+        // 2. Unacked WebView watchdog timeout NEVER silently sets allow_close=true; second OS close exits non-zero
+        let stalled = CloseLifecycleState::new();
+        assert_eq!(stalled.on_close_requested(), CloseRequestAction::StartFlush { epoch: 1 });
+        assert!(stalled.on_watchdog_timeout(1));
+        assert!(!stalled.on_watchdog_timeout(1), "Watchdog fires at most once per epoch");
+        assert_eq!(stalled.on_close_requested(), CloseRequestAction::ForceExitAfterTimeout);
+
+        // 3. Failed save flush canceled ("Keep Open") resets state and bumps epoch so old watchdog is stale
+        let retry = CloseLifecycleState::new();
+        assert_eq!(retry.on_close_requested(), CloseRequestAction::StartFlush { epoch: 1 });
+        assert!(retry.ack_close_flush(Some(1)));
+        retry.cancel_close();
+        assert!(!retry.on_watchdog_timeout(1), "Canceled epoch must not fire stale watchdog");
+        assert_eq!(retry.on_close_requested(), CloseRequestAction::StartFlush { epoch: 3 });
+
+        // 4. TitleBar-initiated ack (epoch=None) blocks concurrent native WM_CLOSE until confirmed
+        let titlebar = CloseLifecycleState::new();
+        assert!(titlebar.ack_close_flush(None));
+        assert_eq!(titlebar.on_close_requested(), CloseRequestAction::IgnoreDuplicate);
+        titlebar.confirm_close();
+        assert_eq!(titlebar.on_close_requested(), CloseRequestAction::AllowImmediateClose);
+
+        // 5. Timeout env helper clamps cleanly and defaults to 2000ms
+        assert_eq!(resolve_close_timeout_ms_from(None), 2000);
+        assert_eq!(resolve_close_timeout_ms_from(Some("10")), 100);
+        assert_eq!(resolve_close_timeout_ms_from(Some("99999")), 30000);
+        assert_eq!(resolve_close_timeout_ms_from(Some("350")), 350);
+    }
 }
 

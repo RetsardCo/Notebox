@@ -44,13 +44,20 @@ pub struct SessionState {
     pub confirm_tag_delete: bool,
     #[serde(default = "default_true")]
     pub confirm_permanent_delete: bool,
+    #[serde(default = "default_density")]
+    pub density: String,
+    #[serde(default)]
+    pub zoom_level: Option<u32>,
+    #[serde(default)]
+    pub sort_by: Option<String>,
 }
 
 fn default_sidebar_width() -> u32 { 240 }
 fn default_notelist_width() -> u32 { 300 }
-fn default_theme() -> String { "warm-paper".to_string() }
+fn default_theme() -> String { "lavender".to_string() }
 fn default_view_mode() -> String { "list".to_string() }
 fn default_word_wrap() -> bool { true }
 fn default_font_size() -> u32 { 15 }
 fn default_startup_view() -> String { "all".to_string() }
+fn default_density() -> String { "comfortable".to_string() }
 fn default_true() -> bool { true }

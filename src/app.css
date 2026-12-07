@@ -43,6 +43,28 @@
   --tabbar-height: 44px;
   --toolbar-height: 36px;
   --statusbar-height: 28px;
+
+  --density-nav-row-height: 32px;
+  --density-nav-row-py: 6px;
+  --density-card-padding: 10px 12px;
+  --density-card-gap: 8px;
+  --density-tab-height: 28px;
+}
+
+:root[data-density="compact"] {
+  --density-nav-row-height: 28px;
+  --density-nav-row-py: 3px;
+  --density-card-padding: 7px 10px;
+  --density-card-gap: 6px;
+  --density-tab-height: 24px;
+}
+
+:root[data-density="spacious"] {
+  --density-nav-row-height: 36px;
+  --density-nav-row-py: 8px;
+  --density-card-padding: 13px 14px;
+  --density-card-gap: 10px;
+  --density-tab-height: 30px;
 }
 
 /* ==========================================================================
@@ -569,13 +591,29 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 /* Tables */
+.ProseMirror .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1em 0;
+}
+
 .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
   margin: 1em 0;
-  overflow: hidden;
   border-radius: 6px;
   border: 1px solid var(--border);
+}
+
+.ProseMirror > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ProseMirror .tableWrapper > table {
+  margin: 0;
+  min-width: 100%;
 }
 
 .ProseMirror th,
@@ -623,6 +661,20 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   border-radius: 2px;
 }
 
+/* Find & Replace inline match decorations */
+.ProseMirror .editor-find-highlight {
+  background-color: var(--accent-light);
+  border-radius: 2px;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ProseMirror .editor-find-highlight-active {
+  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  outline: 1.5px solid var(--border-focus);
+  border-radius: 2px;
+  color: var(--text-primary);
+}
+
 /* Placeholders */
 .ProseMirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
@@ -653,16 +705,6 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   color: var(--text-primary);
   font-size: 0.98em;
   line-height: 1.6;
-}
-
-.note-metadata-line {
-  color: var(--text-tertiary);
-  font-size: 0.85em;
-  margin-bottom: 1.25em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
 }
 
 .note-hero-banner {
@@ -739,6 +781,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 .editor-panel {
+  container-type: inline-size;
   display: flex;
   flex: 1 1 0%;
   flex-direction: column;
@@ -882,6 +925,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   transform-origin: top left;
 }
 
@@ -912,6 +956,11 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   max-width: none !important;
 }
 
+.editor-no-wrap .ProseMirror img {
+  width: auto;
+  max-width: 100%;
+}
+
 .note-header-area {
   margin-bottom: 2px;
 }
@@ -923,15 +972,15 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 .note-metadata-line {
-  gap: 9px;
-  margin-bottom: 18px;
+  color: var(--text-tertiary);
   line-height: 1.5;
 }
 
 .editor-content-container .ProseMirror {
-  min-height: 500px;
+  flex: 1 1 auto;
+  min-height: 100%;
   line-height: 1.7;
-  font-size: 15px;
+  font-size: var(--editor-font-size, 15px);
 }
 
 /* Toolbar groups: consistent hit areas without crowding. */
@@ -1007,24 +1056,28 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 /* Search/replace controls should align with the toolbar content. */
 .editor-panel .border-b.flex.flex-wrap {
-  padding: 8px 14px;
-  gap: 8px;
+  padding: 4px 14px;
+  gap: 6px;
 }
 
 /* Focus visibility for keyboard users. */
 .sidebar-panel button:focus-visible,
 .notelist-panel button:focus-visible,
 .editor-panel button:focus-visible,
-.editor-panel [role="tab"]:focus-visible,
 .splitter-handle:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
 
+.editor-panel [role="tab"]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 @media (max-width: 1100px) {
   :root {
     --sidebar-min-width: 200px;
-    --notelist-min-width: 250px;
+    --notelist-min-width: 240px;
     --editor-min-width: 320px;
   }
 
@@ -1043,10 +1096,6 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
     width: 6px;
   }
 
-  .editor-page-container {
-    padding-inline: 8px;
-  }
-
   .editor-content-container {
     padding: 22px 18px 36px;
   }
@@ -1063,25 +1112,45 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   box-shadow: 0 1px 3px rgba(44, 26, 74, 0.035);
+  white-space: nowrap;
 }
 
 /* Keep the trash footer quiet; destructive action lives in the header only. */
 .trash-summary-footer {
   min-height: 30px;
   padding: 0 14px;
+  gap: 8px;
+  flex-wrap: wrap;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-tertiary);
   font-size: 10.5px;
 }
 
-@media (max-width: 900px) {
-  .editor-panel > footer { margin-inline: 6px; padding-inline: 10px; }
+@container (max-width: 539.98px) {
+  .editor-panel [role="tablist"] > * {
+    min-width: 96px;
+    max-width: min(200px, 100%);
+  }
+
+  .statusbar-position,
+  .statusbar-position-separator {
+    display: none;
+  }
+
+  .editor-panel > footer {
+    margin-inline: 6px;
+    padding-inline: 10px;
+  }
+
+  .editor-panel > footer > div {
+    gap: 8px;
+  }
 }
 
-@media (max-width: 900px) {
+@container (max-width: 399.98px) {
   .statusbar-word-count,
-  .statusbar-position,
-  .statusbar-position-separator,
+  .statusbar-words,
+  .statusbar-word-separator,
   .statusbar-backlink-separator,
   .statusbar-backlinks {
     display: none;
@@ -1090,10 +1159,32 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   .editor-panel > footer {
     padding-inline: 8px;
   }
+}
 
-  .editor-panel > footer > div:last-child {
-    gap: 8px;
-  }
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > button,
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > [role="button"],
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > .group\/tag,
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > button,
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > [role="button"],
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > .group\/tag {
+  min-height: var(--density-nav-row-height);
+  padding-top: var(--density-nav-row-py);
+  padding-bottom: var(--density-nav-row-py);
+}
+
+:root[data-density="compact"] .notelist-cards-container,
+:root[data-density="spacious"] .notelist-cards-container {
+  gap: var(--density-card-gap);
+}
+
+:root[data-density="compact"] .notelist-card-item,
+:root[data-density="spacious"] .notelist-card-item {
+  padding: var(--density-card-padding);
+}
+
+:root[data-density="compact"] .editor-panel [role="tablist"] > *,
+:root[data-density="spacious"] .editor-panel [role="tablist"] > * {
+  height: var(--density-tab-height);
 }
 
 /* Custom Range Slider (Editor Settings & Zoom) */

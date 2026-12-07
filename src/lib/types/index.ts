@@ -84,6 +84,9 @@ export interface SessionState {
   view_mode: 'list' | 'gallery';
   word_wrap: boolean;
   font_size: number;
+  density?: 'compact' | 'comfortable' | 'spacious';
+  zoom_level?: number;
+  sort_by?: SortOption;
   startup_view?: 'all' | 'pinned' | 'last_session';
   confirm_tag_delete?: boolean;
   confirm_permanent_delete?: boolean;
@@ -193,4 +196,17 @@ export interface ConfirmDialogOptions {
   cancelText?: string;
   destructive?: boolean;
   invokerElement?: HTMLElement | null;
+}
+
+export type ToastType = 'success' | 'error' | 'warning' | 'info';
+
+export interface ToastMessage {
+  id: string;
+  type: ToastType;
+  message: string;
+  detail?: string;
+  durationMs?: number;
+  actionLabel?: string;
+  actionPending?: boolean;
+  onAction?: () => Promise<void> | void;
 }

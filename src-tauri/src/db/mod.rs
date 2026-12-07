@@ -72,10 +72,21 @@ impl Database {
             .map_err(|e| format!("Failed to create smart_folders table: {}", e))?;
         
         // FTS5 table
-        let _ = conn.execute(schema::CREATE_FTS_TABLE, []);
+        conn.execute(schema::CREATE_FTS_TABLE, [])
+            .map_err(|e| format!("Failed to create FTS table: {}", e))?;
 
         // Migrations for existing databases
-        let _ = conn.execute("ALTER TABLE notes ADD COLUMN has_checklist BOOLEAN DEFAULT 0", []);
+        let has_checklist_col: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('notes') WHERE name = 'has_checklist')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed to inspect notes schema: {}", e))?;
+        if !has_checklist_col {
+            conn.execute("ALTER TABLE notes ADD COLUMN has_checklist BOOLEAN DEFAULT 0", [])
+                .map_err(|e| format!("Failed to migrate has_checklist column: {}", e))?;
+        }
 
         let db = Self {
             conn: Mutex::new(conn),
@@ -113,7 +124,7 @@ impl Database {
 
     pub fn sync_checklist_flags(&self) {
         let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id, file_path, has_checklist FROM notes WHERE is_trash = 0") {
+        let mut stmt = match conn.prepare("SELECT id, file_path, has_checklist FROM notes WHERE is_trash = 0 AND locked = 0") {
             Ok(s) => s,
             Err(_) => return,
         };
@@ -163,6 +174,12 @@ impl Database {
 
     pub fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().expect("Database mutex poisoned")
+    }
+
+    pub fn try_lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|e| format!("Database mutex error: {}", e))
     }
 
     pub fn seed_defaults(&self) -> Result<(), String> {
@@ -315,7 +332,14 @@ Checklists let you track tasks, action items, and todos seamlessly:
     }
 }
 
-pub fn default_vault_path() -> PathBuf {
+pub fn resolve_vault_path_with_override(env_override: Option<&str>) -> PathBuf {
+    if let Some(val) = env_override {
+        let trimmed = val.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+
     let docs_notebox = dirs::document_dir().map(|d| d.join("Notebox"));
     let docs_noteflow = dirs::document_dir().map(|d| d.join("NoteFlow"));
     let docs_vellum = dirs::document_dir().map(|d| d.join("Vellum"));
@@ -374,4 +398,9 @@ pub fn default_vault_path() -> PathBuf {
         return home_nb;
     }
     PathBuf::from("Notebox")
+}
+
+pub fn default_vault_path() -> PathBuf {
+    let env_val = std::env::var("NOTEBOX_VAULT_DIR").ok();
+    resolve_vault_path_with_override(env_val.as_deref())
 }

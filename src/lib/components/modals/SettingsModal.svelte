@@ -21,7 +21,7 @@
   let activeCategory = $state<SettingsCategory>('general');
   let shortcutSearch = $state('');
   let copiedVault = $state(false);
-  let density = $state<'comfortable' | 'compact' | 'spacious'>('comfortable');
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 
   const categories: { id: SettingsCategory; label: string; icon: any }[] = [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
@@ -44,6 +44,9 @@
     { group: 'Navigation', key: 'Ctrl + T', desc: 'New Scratch Tab' },
     { group: 'Navigation', key: 'Ctrl + W', desc: 'Close Active Tab' },
     { group: 'Navigation', key: 'Ctrl + S', desc: 'Force Save Note' },
+    { group: 'Navigation', key: 'Ctrl + Shift + S', desc: 'Export Note' },
+    { group: 'Navigation', key: 'Ctrl + P', desc: 'Print / Export Note' },
+    { group: 'Navigation', key: 'Ctrl + Shift + P', desc: 'Pin / Unpin Active Note' },
     { group: 'Navigation', key: 'Ctrl + \\', desc: 'Toggle Sidebar' },
     { group: 'Navigation', key: 'Ctrl + Tab', desc: 'Next Tab' },
     { group: 'Navigation', key: 'Ctrl + Shift + Tab', desc: 'Previous Tab' },
@@ -61,6 +64,7 @@
     { group: 'Formatting', key: 'Ctrl + Shift + T', desc: 'Insert Table' },
     { group: 'Formatting', key: 'Ctrl + Shift + I', desc: 'Insert Image' },
     // View & App
+    { group: 'View & App', key: 'Ctrl + ,', desc: 'Open Settings' },
     { group: 'View & App', key: 'Ctrl + Shift + D', desc: 'Next Theme Palette' },
     { group: 'View & App', key: 'Ctrl + + / -', desc: 'Zoom In / Out' },
     { group: 'View & App', key: 'Ctrl + 0', desc: 'Reset Zoom' },
@@ -90,12 +94,24 @@
   let modalRef = $state<HTMLElement | null>(null);
 
   function copyVaultPath() {
-    if (appState.vaultPath) {
-      navigator.clipboard.writeText(appState.vaultPath).then(() => {
-        copiedVault = true;
-        setTimeout(() => (copiedVault = false), 2000);
-      }).catch(() => {});
+    if (!appState.vaultPath) {
+      appState.pushToast({ type: 'warning', message: 'Vault path is not available yet.' });
+      return;
     }
+    navigator.clipboard.writeText(appState.vaultPath).then(() => {
+      copiedVault = true;
+      if (copiedTimer) clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        copiedVault = false;
+        copiedTimer = null;
+      }, 2000);
+    }).catch((err) => {
+      appState.pushToast({
+        type: 'error',
+        message: 'Failed to copy vault path to clipboard.',
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    });
   }
 
   function handleModalKeydown(e: KeyboardEvent) {
@@ -124,7 +140,7 @@
 
   $effect(() => {
     if (appState.settingsOpen) {
-      setTimeout(() => {
+      const focusTimer = setTimeout(() => {
         if (modalRef) {
           const firstFocusable = modalRef.querySelector<HTMLElement>(
             'button:not([disabled]), input:not([disabled])'
@@ -132,7 +148,15 @@
           firstFocusable?.focus();
         }
       }, 40);
+      return () => clearTimeout(focusTimer);
     }
+    return () => {
+      if (copiedTimer) {
+        clearTimeout(copiedTimer);
+        copiedTimer = null;
+      }
+      copiedVault = false;
+    };
   });
 </script>
 
@@ -293,7 +317,7 @@
                     <p class="text-[11px] mt-0.5" style="color: var(--text-tertiary);">Changes are debounced and automatically persisted to disk without data loss.</p>
                   </div>
                   <span class="px-2.5 py-1 rounded-md text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 shrink-0">
-                    Active (400ms)
+                    Active (400–500ms)
                   </span>
                 </div>
                 <div class="flex items-center gap-4 text-[11px] pt-1" style="color: var(--text-secondary);">
@@ -303,7 +327,7 @@
                   </div>
                   <div class="flex items-center gap-1.5">
                     <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                    <span>Disk Sync: Immediate</span>
+                    <span>Disk Sync: WAL Normal</span>
                   </div>
                 </div>
               </div>
@@ -340,7 +364,7 @@
                             <span class="font-semibold text-xs truncate" style="color: var(--text-primary);">
                               {pal.name}
                             </span>
-                            <span class="text-[9.5px] px-1 py-0.2 rounded font-medium opacity-60 shrink-0" style="background-color: var(--border-subtle); color: var(--text-secondary);">
+                            <span class="text-[9.5px] px-1 py-0.5 rounded font-medium opacity-60 shrink-0" style="background-color: var(--border-subtle); color: var(--text-secondary);">
                               {pal.type}
                             </span>
                           </div>
@@ -376,25 +400,28 @@
                 <div class="grid grid-cols-3 gap-2">
                   <button
                     type="button"
-                    onclick={() => (density = 'comfortable')}
-                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {density === 'comfortable' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
-                    style={density === 'comfortable' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                    onclick={() => appState.setDensity('comfortable')}
+                    aria-pressed={appState.density === 'comfortable'}
+                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {appState.density === 'comfortable' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
+                    style={appState.density === 'comfortable' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
                   >
                     Comfortable
                   </button>
                   <button
                     type="button"
-                    onclick={() => (density = 'compact')}
-                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {density === 'compact' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
-                    style={density === 'compact' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                    onclick={() => appState.setDensity('compact')}
+                    aria-pressed={appState.density === 'compact'}
+                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {appState.density === 'compact' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
+                    style={appState.density === 'compact' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
                   >
                     Compact
                   </button>
                   <button
                     type="button"
-                    onclick={() => (density = 'spacious')}
-                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {density === 'spacious' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
-                    style={density === 'spacious' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
+                    onclick={() => appState.setDensity('spacious')}
+                    aria-pressed={appState.density === 'spacious'}
+                    class="py-2.5 px-3 rounded-xl border text-center transition cursor-pointer font-medium text-xs {appState.density === 'spacious' ? 'ring-1 ring-[var(--accent)] font-semibold' : 'opacity-80 hover:opacity-100'}"
+                    style={appState.density === 'spacious' ? 'background-color: var(--bg-sidebar-active); border-color: var(--accent); color: var(--accent-text);' : 'background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);'}
                   >
                     Spacious
                   </button>
@@ -468,9 +495,9 @@
               <div class="p-4 rounded-xl border space-y-2.5" style="border-color: var(--border-subtle); background-color: var(--bg-modal);">
                 <div class="flex items-center justify-between border-b pb-2" style="border-color: var(--border-subtle);">
                   <span class="text-[10px] font-semibold uppercase tracking-wider" style="color: var(--text-tertiary);">Live Typography Specimen</span>
-                  <span class="text-[10px] font-mono opacity-70" style="color: var(--text-secondary);">{appState.fontSize}px / 1.65 line-height</span>
+                  <span class="text-[10px] font-mono opacity-70" style="color: var(--text-secondary);">{appState.fontSize}px / 1.7 line-height</span>
                 </div>
-                <div class="space-y-2 pt-1" style="font-size: {appState.fontSize}px; line-height: 1.65; color: var(--text-primary);">
+                <div class="space-y-2 pt-1" style="font-size: {appState.fontSize}px; line-height: 1.7; color: var(--text-primary);">
                   <p class="font-bold text-[1.15em] tracking-tight">The Art of Calm Writing</p>
                   <p style="color: var(--text-secondary);">
                     Notebox keeps writing portable and tranquil. Notes are stored as standard <strong>Markdown</strong> files with <em>zero proprietary lock-in</em>.
@@ -499,10 +526,12 @@
                     <span>Local Vault Directory</span>
                   </div>
                   <button
+                    type="button"
                     onclick={copyVaultPath}
-                    class="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer"
+                    disabled={!appState.vaultPath}
+                    class="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                     style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);"
-                    title="Copy Vault Path"
+                    title={appState.vaultPath ? 'Copy Vault Path' : 'Vault path unavailable'}
                   >
                     <Copy size={12} />
                     <span>{copiedVault ? 'Copied!' : 'Copy Path'}</span>
@@ -512,7 +541,7 @@
                   class="px-3.5 py-2.5 rounded-xl border text-xs font-mono break-all select-all shadow-xs"
                   style="background-color: var(--bg-modal); border-color: var(--border); color: var(--text-primary);"
                 >
-                  {appState.vaultPath || 'C:\\Users\\Kurados\\Documents\\Notebox'}
+                  {appState.vaultPath || 'Unavailable (local vault not connected)'}
                 </div>
                 <p class="text-[11px]" style="color: var(--text-tertiary);">
                   Your vault is stored locally. You can open, back up, or sync this directory with Git, Dropbox, or OneDrive.
@@ -552,14 +581,20 @@
               <div class="p-4 rounded-xl border space-y-2" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
                 <div class="flex items-center justify-between">
                   <span class="font-semibold text-xs" style="color: var(--text-primary);">Database & Vault Status</span>
-                  <span class="px-2 py-0.5 rounded text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
-                    Connected & Verified
-                  </span>
+                  {#if appState.dbConnected}
+                    <span class="px-2 py-0.5 rounded text-[10px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
+                      Connected & Verified
+                    </span>
+                  {:else}
+                    <span class="px-2 py-0.5 rounded text-[10px] font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10">
+                      Disconnected / Unavailable
+                    </span>
+                  {/if}
                 </div>
                 <div class="grid grid-cols-3 gap-2 pt-1 text-center">
                   <div class="p-2 rounded-lg border" style="background-color: var(--bg-modal); border-color: var(--border-subtle);">
                     <span class="text-[10px] block opacity-60" style="color: var(--text-tertiary);">Total Notes</span>
-                    <span class="font-mono font-bold text-xs" style="color: var(--text-primary);">{appState.notes.length}</span>
+                    <span class="font-mono font-bold text-xs" style="color: var(--text-primary);">{appState.allCount}</span>
                   </div>
                   <div class="p-2 rounded-lg border" style="background-color: var(--bg-modal); border-color: var(--border-subtle);">
                     <span class="text-[10px] block opacity-60" style="color: var(--text-tertiary);">Tags Indexed</span>

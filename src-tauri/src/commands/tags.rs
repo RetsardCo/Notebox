@@ -1,16 +1,171 @@
-use crate::commands::notes::AppState;
+use crate::commands::notes::{extract_preview, extract_tags, AppState};
+use crate::db::Database;
 use crate::models::Tag;
+use std::fs;
 use tauri::State;
 use uuid::Uuid;
 
-#[tauri::command]
-pub fn get_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
-    let conn = state.db.lock();
+fn is_tag_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || ch == '-'
+}
+
+fn rewrite_inline_tag_in_line(line: &str, old_tag: &str, new_tag: Option<&str>) -> (String, bool) {
+    let mut out = String::with_capacity(line.len());
+    let mut changed = false;
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        let (byte_idx, ch) = chars[i];
+        let prev_is_ws_or_start = i == 0 || chars[i - 1].1.is_whitespace();
+
+        if ch == '#' && prev_is_ws_or_start && i + 1 < chars.len() && is_tag_char(chars[i + 1].1) {
+            let mut j = i + 1;
+            while j < chars.len() && is_tag_char(chars[j].1) {
+                j += 1;
+            }
+            let tag_start = chars[i + 1].0;
+            let tag_end = if j < chars.len() { chars[j].0 } else { line.len() };
+            let token = &line[tag_start..tag_end];
+
+            if token.eq_ignore_ascii_case(old_tag) {
+                changed = true;
+                if let Some(replacement) = new_tag {
+                    out.push('#');
+                    out.push_str(replacement);
+                } else {
+                    // Remove '#tag' and collapse redundant adjacent horizontal space
+                    let next_is_space = j < chars.len() && matches!(chars[j].1, ' ' | '\t');
+                    if next_is_space && (out.is_empty() || out.ends_with(char::is_whitespace)) {
+                        j += 1;
+                    } else if j == chars.len() && out.ends_with(' ') {
+                        out.pop();
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+
+        let next_byte = if i + 1 < chars.len() { chars[i + 1].0 } else { line.len() };
+        out.push_str(&line[byte_idx..next_byte]);
+        i += 1;
+    }
+
+    (out, changed)
+}
+
+pub(crate) fn rewrite_inline_tag(content: &str, old_tag: &str, new_tag: Option<&str>) -> (String, bool) {
+    let mut out = String::with_capacity(content.len());
+    let mut any_changed = false;
+    let mut pos = 0;
+
+    while pos < content.len() {
+        let rest = &content[pos..];
+        let (line, sep) = match rest.find('\n') {
+            Some(idx) => {
+                if idx > 0 && rest.as_bytes()[idx - 1] == b'\r' {
+                    (&rest[..idx - 1], "\r\n")
+                } else {
+                    (&rest[..idx], "\n")
+                }
+            }
+            None => (rest, ""),
+        };
+
+        let (rewritten_line, line_changed) = rewrite_inline_tag_in_line(line, old_tag, new_tag);
+        if line_changed {
+            any_changed = true;
+        }
+        out.push_str(&rewritten_line);
+        out.push_str(sep);
+        pos += line.len() + sep.len();
+    }
+
+    (out, any_changed)
+}
+
+fn rewrite_notes_inline_tag(
+    db: &Database,
+    conn: &rusqlite::Connection,
+    tag_id: &str,
+    old_tag: &str,
+    new_tag: Option<&str>,
+) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT DISTINCT n.id, n.title, n.file_path
+             FROM notes n
+             LEFT JOIN note_tags nt ON n.id = nt.note_id
+             WHERE n.locked = 0 AND (nt.tag_id = ?1 OR LOWER(n.preview) LIKE LOWER(?2))",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let like_pattern = format!("%#{}%", old_tag);
+    let rows = stmt
+        .query_map((tag_id, &like_pattern), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut targets = Vec::new();
+    for r in rows {
+        targets.push(r.map_err(|e| e.to_string())?);
+    }
+
+    for (note_id, title, rel_path) in targets {
+        let full_path = db.get_vault_path().join(&rel_path);
+        if !full_path.exists() {
+            continue;
+        }
+        let content = fs::read_to_string(&full_path)
+            .map_err(|e| format!("Failed to read note file during tag update: {}", e))?;
+        let (updated_content, changed) = rewrite_inline_tag(&content, old_tag, new_tag);
+        if !changed {
+            continue;
+        }
+
+        fs::write(&full_path, &updated_content)
+            .map_err(|e| format!("Failed to write note file during tag update: {}", e))?;
+
+        let preview = extract_preview(&updated_content);
+        let word_count = updated_content.split_whitespace().count();
+        let char_count = updated_content.chars().count();
+        conn.execute(
+            "UPDATE notes SET preview = ?1, word_count = ?2, char_count = ?3 WHERE id = ?4",
+            (&preview, word_count as i64, char_count as i64, &note_id),
+        )
+        .map_err(|e| e.to_string())?;
+
+        let updated_tags = extract_tags(&updated_content);
+        let tag_str = updated_tags
+            .iter()
+            .map(|t| format!("#{}", t))
+            .collect::<Vec<_>>()
+            .join(" ");
+        conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [&note_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO notes_fts (note_id, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
+            (&note_id, &title, &updated_content, &tag_str),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
+}
+
+pub fn get_tags_core(db: &Database) -> Result<Vec<Tag>, String> {
+    let conn = db.try_lock()?;
 
     let mut stmt = conn.prepare(
         "SELECT t.id, t.name, t.color,
-                (SELECT COUNT(*) FROM note_tags nt 
-                 JOIN notes n ON nt.note_id = n.id 
+                (SELECT COUNT(*) FROM note_tags nt
+                 JOIN notes n ON nt.note_id = n.id
                  WHERE nt.tag_id = t.id AND n.is_trash = 0) as note_count
          FROM tags t
          ORDER BY t.name COLLATE NOCASE ASC",
@@ -27,16 +182,18 @@ pub fn get_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
 
     let mut tags = Vec::new();
     for r in rows {
-        if let Ok(t) = r {
-            tags.push(t);
-        }
+        tags.push(r.map_err(|e| e.to_string())?);
     }
 
     Ok(tags)
 }
 
 #[tauri::command]
-pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String>) -> Result<Tag, String> {
+pub fn get_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
+    get_tags_core(&state.db)
+}
+
+pub fn create_tag_core(db: &Database, name: String, color: Option<String>) -> Result<Tag, String> {
     let clean_name = name.trim().trim_start_matches('#').trim().to_string();
     if clean_name.is_empty() {
         return Err("Tag name cannot be empty".to_string());
@@ -44,7 +201,7 @@ pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String
 
     let id = Uuid::new_v4().to_string();
     let tag_color = color.unwrap_or_else(|| "#8b5cf6".to_string());
-    let conn = state.db.lock();
+    let conn = db.try_lock()?;
 
     let exists: bool = conn
         .query_row(
@@ -52,7 +209,7 @@ pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String
             [&clean_name],
             |r| r.get(0),
         )
-        .unwrap_or(false);
+        .map_err(|e| e.to_string())?;
     if exists {
         return Err(format!("A tag named '{}' already exists", clean_name));
     }
@@ -71,22 +228,38 @@ pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String
 }
 
 #[tauri::command]
-pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let conn = state.db.lock();
-    let _ = conn.execute("DELETE FROM note_tags WHERE tag_id = ?1", [&id]);
+pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String>) -> Result<Tag, String> {
+    create_tag_core(&state.db, name, color)
+}
+
+pub fn delete_tag_core(db: &Database, id: String) -> Result<(), String> {
+    let conn = db.try_lock()?;
+
+    let tag_name: String = conn
+        .query_row("SELECT name FROM tags WHERE id = ?1", [&id], |r| r.get(0))
+        .map_err(|_| "Tag not found".to_string())?;
+
+    rewrite_notes_inline_tag(db, &conn, &id, &tag_name, None)?;
+
+    conn.execute("DELETE FROM note_tags WHERE tag_id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
     conn.execute("DELETE FROM tags WHERE id = ?1", [&id])
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[tauri::command]
-pub fn update_tag(
-    state: State<'_, AppState>,
+pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    delete_tag_core(&state.db, id)
+}
+
+pub fn update_tag_core(
+    db: &Database,
     id: String,
     name: Option<String>,
     color: Option<String>,
 ) -> Result<Tag, String> {
-    let conn = state.db.lock();
+    let conn = db.try_lock()?;
 
     let (current_name, current_color): (String, String) = conn
         .query_row(
@@ -108,17 +281,21 @@ pub fn update_tag(
                     (&clean, &id),
                     |r| r.get(0),
                 )
-                .unwrap_or(false);
+                .map_err(|e| e.to_string())?;
             if exists {
                 return Err(format!("A tag named '{}' already exists", clean));
             }
         }
         clean
     } else {
-        current_name
+        current_name.clone()
     };
 
     let final_color = color.unwrap_or(current_color);
+
+    if final_name != current_name {
+        rewrite_notes_inline_tag(db, &conn, &id, &current_name, Some(&final_name))?;
+    }
 
     conn.execute(
         "UPDATE tags SET name = ?1, color = ?2 WHERE id = ?3",
@@ -128,13 +305,13 @@ pub fn update_tag(
 
     let note_count: usize = conn
         .query_row(
-            "SELECT COUNT(*) FROM note_tags nt 
-             JOIN notes n ON nt.note_id = n.id 
+            "SELECT COUNT(*) FROM note_tags nt
+             JOIN notes n ON nt.note_id = n.id
              WHERE nt.tag_id = ?1 AND n.is_trash = 0",
             [&id],
             |r| r.get::<_, i64>(0).map(|c| c as usize),
         )
-        .unwrap_or(0);
+        .map_err(|e| e.to_string())?;
 
     Ok(Tag {
         id,
@@ -142,4 +319,14 @@ pub fn update_tag(
         color: final_color,
         note_count,
     })
+}
+
+#[tauri::command]
+pub fn update_tag(
+    state: State<'_, AppState>,
+    id: String,
+    name: Option<String>,
+    color: Option<String>,
+) -> Result<Tag, String> {
+    update_tag_core(&state.db, id, name, color)
 }

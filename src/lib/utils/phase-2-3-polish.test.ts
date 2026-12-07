@@ -206,7 +206,7 @@ describe('Phase 2.3 UI Polish & Interaction Consistency', () => {
       expect(settingsModalSrc).toMatch(/Plain Markdown \(\.md\)/);
       expect(settingsModalSrc).toMatch(/SQLite 3 Index/);
       expect(settingsModalSrc).toMatch(/Database & Vault Status/);
-      expect(settingsModalSrc).toMatch(/\{appState\.notes\.length\}/);
+      expect(settingsModalSrc).toMatch(/\{appState\.allCount\}/);
     });
 
     it('SETT-04: About category provides balanced specs grid and calm software values', () => {

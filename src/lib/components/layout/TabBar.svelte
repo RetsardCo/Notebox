@@ -54,26 +54,76 @@
     setTimeout(checkOverflow, 250);
   }
 
+  function scrollActiveTabIntoView(behavior: ScrollBehavior = 'instant') {
+    if (!scrollContainer || !appState.activeTabId) return;
+    const activeEl = Array.from(scrollContainer.querySelectorAll<HTMLElement>('[data-tab-id]'))
+      .find((el) => el.dataset.tabId === appState.activeTabId);
+    if (activeEl) {
+      activeEl.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' });
+    }
+    checkOverflow();
+  }
+
+  function handleTabKeydown(tabId: string, index: number, e: KeyboardEvent) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleTabClick(tabId);
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+      const tabs = appState.tabs;
+      if (tabs.length === 0) return;
+      e.preventDefault();
+      let nextIndex = index;
+      if (e.key === 'ArrowRight') {
+        nextIndex = (index + 1) % tabs.length;
+      } else if (e.key === 'ArrowLeft') {
+        nextIndex = (index - 1 + tabs.length) % tabs.length;
+      } else if (e.key === 'Home') {
+        nextIndex = 0;
+      } else if (e.key === 'End') {
+        nextIndex = tabs.length - 1;
+      }
+      const targetTab = tabs[nextIndex];
+      if (!targetTab) return;
+      appState.setActiveTab(targetTab.id);
+      requestAnimationFrame(() => {
+        if (!scrollContainer) return;
+        const targetEl = Array.from(scrollContainer.querySelectorAll<HTMLElement>('[role="tab"]'))
+          .find((el) => el.dataset.tabId === targetTab.id);
+        targetEl?.focus();
+      });
+    }
+  }
+
   // Scroll active tab into view whenever it changes or tabs are loaded
   $effect(() => {
     const activeId = appState.activeTabId;
-    const tabCount = appState.tabs.length;
+    const _tabCount = appState.tabs.length;
     if (activeId && scrollContainer) {
-      setTimeout(() => {
-        if (!scrollContainer) return;
-        const activeEl = scrollContainer.querySelector(`[data-tab-id="${activeId}"]`) as HTMLElement | null;
-        if (activeEl) {
-          activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-        }
-        checkOverflow();
+      const timer = setTimeout(() => {
+        scrollActiveTabIntoView('smooth');
       }, 30);
+      return () => clearTimeout(timer);
     }
   });
 
   onMount(() => {
     checkOverflow();
-    const ro = new ResizeObserver(() => checkOverflow());
-    if (scrollContainer) ro.observe(scrollContainer);
+    if (typeof ResizeObserver === 'undefined' || !scrollContainer) return;
+    let lastWidth = scrollContainer.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (!scrollContainer) return;
+      const nextWidth = scrollContainer.clientWidth;
+      if (nextWidth !== lastWidth) {
+        lastWidth = nextWidth;
+        scrollActiveTabIntoView('instant');
+      } else {
+        checkOverflow();
+      }
+    });
+    ro.observe(scrollContainer);
     return () => ro.disconnect();
   });
 </script>
@@ -98,11 +148,13 @@
   <!-- Scrollable Middle: Tabs List -->
   <div
     bind:this={scrollContainer}
+    role="tablist"
+    aria-label="Open notes"
     onwheel={handleWheel}
     onscroll={checkOverflow}
-    class="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 py-1 no-scrollbar scroll-smooth"
+    class="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 px-1 py-1 no-scrollbar scroll-smooth"
   >
-    {#each appState.tabs as tab (tab.id)}
+    {#each appState.tabs as tab, index (tab.id)}
       {@const isActive = appState.activeTabId === tab.id}
       <div
         role="tab"
@@ -111,9 +163,7 @@
         aria-selected={isActive}
         onclick={() => handleTabClick(tab.id)}
         onauxclick={(e) => handleAuxClick(tab.id, e)}
-        onkeydown={(e) => {
-          if (e.key === 'Enter') handleTabClick(tab.id);
-        }}
+        onkeydown={(e) => handleTabKeydown(tab.id, index, e)}
         class="group relative h-7 px-2.5 rounded-lg flex items-center gap-2 text-xs transition-all cursor-pointer shrink-0 max-w-[200px] min-w-[120px] select-none border {isActive ? 'shadow-xs font-semibold' : 'hover:bg-black/5 dark:hover:bg-white/5 font-normal'}"
         style={isActive
           ? 'background-color: var(--bg-tab-active); border-color: var(--border-tab-active, var(--border)); color: var(--text-primary);'
@@ -140,7 +190,7 @@
 
           <button
             onclick={(e) => handleTabClose(tab.id, e)}
-            class="w-5 h-5 flex items-center justify-center p-0.5 rounded-md transition-opacity duration-150 {isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'} hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--text-primary)] shrink-0"
+            class="w-5 h-5 flex items-center justify-center p-0.5 rounded-md transition-opacity duration-150 {isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0 group-hover:opacity-70 group-focus-within:opacity-70 focus-visible:opacity-100 hover:!opacity-100'} hover:bg-black/10 dark:hover:bg-white/15 cursor-pointer text-[var(--text-tertiary)] hover:text-[var(--text-primary)] shrink-0"
             title="Close Tab (Ctrl+W)"
             aria-label="Close Tab"
           >
