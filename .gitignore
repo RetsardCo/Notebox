@@ -19,3 +19,8 @@ target/
 .assets/
 NoteFlow/
 .agents/
+.edge-profile/
+/dist/
+
+# Test output
+.vitest/

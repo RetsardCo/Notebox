@@ -6,19 +6,27 @@ import type {
   SmartFolder,
   Tag,
   SessionState,
+  BootstrapPayload,
   SearchResult,
   SortOption,
+  VaultStatusPayload,
+  MigrationPreflightReport,
+  MigrationExecutionResponse,
+  RollbackExecutionResponse,
 } from '../types';
 
 export const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 
+function isTauriRuntime(): boolean {
+  return isTauri || (typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window));
+}
+
 async function safeInvoke<T>(cmd: string, args?: any, fallback?: T): Promise<T> {
-  if (isTauri) {
+  if (isTauriRuntime()) {
     try {
       return await invoke<T>(cmd, args);
     } catch (e) {
       console.warn(`Tauri invoke('${cmd}') failed:`, e);
-      if (fallback !== undefined) return fallback;
       throw e;
     }
   }
@@ -28,15 +36,16 @@ async function safeInvoke<T>(cmd: string, args?: any, fallback?: T): Promise<T> 
 const mockNotes: NoteSummary[] = [
   {
     id: 'note-welcome',
-    title: 'Welcome to NoteFlow',
+    title: 'Welcome to Notebox',
     folder_id: 'folder-personal',
     folder_name: 'Personal',
-    file_path: 'Welcome to NoteFlow.md',
+    file_path: 'Welcome to Notebox.md',
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     pinned: false,
     locked: false,
     is_trash: false,
+    has_checklist: true,
     preview: 'No additional text',
     word_count: 0,
     char_count: 0,
@@ -53,10 +62,28 @@ const mockNotes: NoteSummary[] = [
     pinned: false,
     locked: false,
     is_trash: false,
+    has_checklist: false,
     preview: 'No additional text',
     word_count: 0,
     char_count: 0,
-    tags: [],
+    tags: ['work', 'personal'],
+  },
+  {
+    id: 'note-sample-deleted',
+    title: 'Archived Meeting Brief',
+    folder_id: null,
+    folder_name: null,
+    file_path: 'Archived Meeting Brief.md',
+    created_at: new Date(Date.now() - 86400000 * 3).toISOString(),
+    updated_at: new Date(Date.now() - 3600000 * 4).toISOString(),
+    pinned: false,
+    locked: false,
+    is_trash: true,
+    has_checklist: false,
+    preview: 'Summary notes from the planning session and product feedback.',
+    word_count: 85,
+    char_count: 512,
+    tags: ['work'],
   },
 ];
 
@@ -65,8 +92,17 @@ const mockFolders: Folder[] = [
   { id: 'folder-work', name: 'Work', parent_id: null, icon: 'folder', sort_order: 1, note_count: 0, created_at: new Date().toISOString() },
 ];
 
+const mockTags: Tag[] = [
+  { id: 'tag-work', name: 'work', color: '#8b5cf6', note_count: 2 },
+  { id: 'tag-personal', name: 'personal', color: '#ec4899', note_count: 1 },
+  { id: 'tag-ideas', name: 'ideas', color: '#10b981', note_count: 3 },
+];
+
 export const noteService = {
   createNote: async (folderId?: string | null, title?: string, content?: string): Promise<NoteSummary> => {
+    if (isTauriRuntime()) {
+      return safeInvoke('create_note', { folderId: folderId ?? null, title: title ?? null, content: content ?? null });
+    }
     const fallback: NoteSummary = {
       id: 'note-' + Date.now(),
       title: title || 'Untitled Note',
@@ -78,6 +114,7 @@ export const noteService = {
       pinned: false,
       locked: false,
       is_trash: false,
+      has_checklist: false,
       preview: 'No additional text',
       word_count: 0,
       char_count: 0,
@@ -88,6 +125,9 @@ export const noteService = {
   },
 
   readNote: async (id: string): Promise<NoteDetail> => {
+    if (isTauriRuntime()) {
+      return safeInvoke('read_note', { id });
+    }
     const found = mockNotes.find((n) => n.id === id);
     const fallback: NoteDetail = {
       id,
@@ -101,6 +141,7 @@ export const noteService = {
       pinned: found?.pinned || false,
       locked: found?.locked || false,
       is_trash: found?.is_trash || false,
+      has_checklist: found?.has_checklist || false,
       word_count: 0,
       char_count: 0,
       tags: found?.tags || [],
@@ -109,6 +150,9 @@ export const noteService = {
   },
 
   saveNote: async (id: string, content: string, title?: string): Promise<NoteSummary> => {
+    if (isTauriRuntime()) {
+      return safeInvoke('save_note', { id, content, title: title ?? null });
+    }
     const found = mockNotes.find((n) => n.id === id);
     if (found) {
       if (title) found.title = title;
@@ -119,18 +163,48 @@ export const noteService = {
   },
 
   deleteNote: async (id: string, permanent: boolean = false): Promise<void> => {
+    if (!isTauriRuntime()) {
+      if (permanent) {
+        const idx = mockNotes.findIndex((n) => n.id === id);
+        if (idx !== -1) mockNotes.splice(idx, 1);
+      } else {
+        const n = mockNotes.find((x) => x.id === id);
+        if (n) n.is_trash = true;
+      }
+    }
     return safeInvoke('delete_note', { id, permanent });
   },
 
   restoreNote: async (id: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      const n = mockNotes.find((x) => x.id === id);
+      if (n) {
+        n.is_trash = false;
+        if (n.folder_id && !mockFolders.some((f) => f.id === n.folder_id)) {
+          n.folder_id = null;
+          n.folder_name = null;
+        }
+      }
+    }
     return safeInvoke('restore_note', { id });
   },
 
   moveNote: async (id: string, folderId: string | null): Promise<void> => {
+    if (!isTauriRuntime()) {
+      const n = mockNotes.find((x) => x.id === id);
+      if (n) {
+        n.folder_id = folderId;
+        n.folder_name = mockFolders.find((f) => f.id === folderId)?.name || null;
+      }
+    }
     return safeInvoke('move_note', { id, folderId });
   },
 
   pinNote: async (id: string, pinned: boolean): Promise<void> => {
+    if (!isTauriRuntime()) {
+      const n = mockNotes.find((x) => x.id === id);
+      if (n) n.pinned = pinned;
+    }
     return safeInvoke('pin_note', { id, pinned });
   },
 
@@ -140,6 +214,10 @@ export const noteService = {
 
   unlockNote: async (id: string, password: string): Promise<NoteDetail> => {
     return safeInvoke('unlock_note', { id, password });
+  },
+
+  relockNote: async (id: string): Promise<void> => {
+    return safeInvoke('relock_note', { id });
   },
 
   removeNoteLock: async (id: string, password: string): Promise<void> => {
@@ -156,16 +234,43 @@ export const noteService = {
     filterType?: string | null,
     sortBy?: SortOption,
   ): Promise<NoteSummary[]> => {
+    let filtered = [...mockNotes];
+    if (filterType === 'trash') {
+      filtered = filtered.filter((n) => n.is_trash);
+    } else {
+      filtered = filtered.filter((n) => !n.is_trash);
+      if (filterType === 'pinned') {
+        filtered = filtered.filter((n) => n.pinned);
+      } else if (filterType === 'checklist') {
+        filtered = filtered.filter((n) => n.has_checklist);
+      }
+      if (folderId) {
+        filtered = filtered.filter((n) => n.folder_id === folderId);
+      }
+      if (tag) {
+        filtered = filtered.filter((n) => n.tags?.some((t) => t.toLowerCase() === tag.toLowerCase()));
+      }
+    }
     return safeInvoke('get_notes', {
       folderId: folderId ?? null,
       tag: tag ?? null,
       filterType: filterType ?? null,
       sortBy: sortBy ?? 'updated',
-    }, [...mockNotes]);
+    }, filtered);
   },
 
   emptyTrash: async (): Promise<number> => {
-    return safeInvoke('empty_trash', undefined, 0);
+    if (isTauriRuntime()) {
+      return safeInvoke('empty_trash');
+    }
+    let count = 0;
+    for (let i = mockNotes.length - 1; i >= 0; i--) {
+      if (mockNotes[i].is_trash) {
+        mockNotes.splice(i, 1);
+        count++;
+      }
+    }
+    return safeInvoke('empty_trash', undefined, count);
   },
 
   exportNote: async (id: string, format: string): Promise<string> => {
@@ -179,6 +284,9 @@ export const folderService = {
   },
 
   createFolder: async (name: string, parentId?: string | null, icon?: string): Promise<Folder> => {
+    if (isTauriRuntime()) {
+      return safeInvoke('create_folder', { name, parentId: parentId ?? null, icon: icon ?? null });
+    }
     const fallback: Folder = {
       id: 'folder-' + Date.now(),
       name,
@@ -193,8 +301,10 @@ export const folderService = {
   },
 
   renameFolder: async (id: string, name: string): Promise<void> => {
-    const f = mockFolders.find((x) => x.id === id);
-    if (f) f.name = name;
+    if (!isTauriRuntime()) {
+      const f = mockFolders.find((x) => x.id === id);
+      if (f) f.name = name;
+    }
     return safeInvoke('rename_folder', { id, name });
   },
 
@@ -222,14 +332,50 @@ export const folderService = {
 
 export const tagService = {
   getTags: async (): Promise<Tag[]> => {
-    return safeInvoke('get_tags', undefined, []);
+    return safeInvoke('get_tags', undefined, mockTags);
   },
 
   createTag: async (name: string, color?: string): Promise<Tag> => {
-    return safeInvoke('create_tag', { name, color: color ?? null }, { id: 'tag-1', name, color: color || '#8b5cf6', note_count: 0 });
+    if (isTauriRuntime()) {
+      return safeInvoke('create_tag', { name, color: color ?? null });
+    }
+    const t: Tag = { id: 'tag-' + Date.now(), name, color: color || '#8b5cf6', note_count: 0 };
+    mockTags.push(t);
+    return safeInvoke('create_tag', { name, color: color ?? null }, t);
+  },
+
+  updateTag: async (id: string, name?: string, color?: string): Promise<Tag> => {
+    if (isTauriRuntime()) {
+      return safeInvoke('update_tag', { id, name: name ?? null, color: color ?? null });
+    }
+    const t = mockTags.find((x) => x.id === id);
+    const oldName = t?.name;
+    if (t) {
+      if (name) t.name = name;
+      if (color) t.color = color;
+    }
+    if (oldName && name) {
+      for (const n of mockNotes) {
+        n.tags = n.tags.map((tag) => (tag.toLowerCase() === oldName.toLowerCase() ? name : tag));
+      }
+    }
+    return safeInvoke('update_tag', { id, name: name ?? null, color: color ?? null }, t || { id, name: name || 'tag', color: color || '#8b5cf6', note_count: 0 });
   },
 
   deleteTag: async (id: string): Promise<void> => {
+    if (!isTauriRuntime()) {
+      const idx = mockTags.findIndex((x) => x.id === id);
+      let tagName = '';
+      if (idx !== -1) {
+        tagName = mockTags[idx].name;
+        mockTags.splice(idx, 1);
+      }
+      if (tagName) {
+        for (const n of mockNotes) {
+          n.tags = n.tags.filter((t) => t.toLowerCase() !== tagName.toLowerCase());
+        }
+      }
+    }
     return safeInvoke('delete_tag', { id });
   },
 };
@@ -255,6 +401,13 @@ export const imageService = {
 };
 
 export const sessionService = {
+  bootstrapApp: async (): Promise<BootstrapPayload | null> => {
+    if (!isTauriRuntime()) {
+      return null;
+    }
+    return safeInvoke<BootstrapPayload>('bootstrap_app');
+  },
+
   getSession: async (): Promise<SessionState | null> => {
     return safeInvoke('get_session', undefined, null);
   },
@@ -264,6 +417,51 @@ export const sessionService = {
   },
 
   getVaultPath: async (): Promise<string> => {
-    return safeInvoke('get_vault_path', undefined, 'C:\\Users\\Kurados\\Documents\\Notebox');
+    return safeInvoke('get_vault_path', undefined, '');
+  },
+
+  getVaultStatus: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('get_vault_status');
+  },
+
+  retryVaultConnection: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('retry_vault_connection');
+  },
+
+  recoverVaultMigration: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('recover_vault_migration');
+  },
+
+  getMigrationPreflight: async (): Promise<MigrationPreflightReport> => {
+    return safeInvoke<MigrationPreflightReport>('get_migration_preflight');
+  },
+
+  runVaultMigration: async (): Promise<MigrationExecutionResponse> => {
+    return safeInvoke<MigrationExecutionResponse>('run_vault_migration');
+  },
+
+  rollbackVaultMigration: async (): Promise<RollbackExecutionResponse> => {
+    return safeInvoke<RollbackExecutionResponse>('rollback_vault_migration');
+  },
+};
+
+export const windowLifecycleService = {
+  showMainWindow: async (): Promise<boolean> => {
+    return safeInvoke('show_main_window', undefined, false);
+  },
+
+  ackCloseFlush: async (epoch?: number | null): Promise<boolean> => {
+    return safeInvoke('ack_close_flush', { epoch: epoch ?? null }, true);
+  },
+
+  confirmWindowClose: async (): Promise<void> => {
+    return safeInvoke('confirm_window_close', undefined, undefined);
+  },
+
+  cancelWindowClose: async (): Promise<void> => {
+    return safeInvoke('cancel_window_close', undefined, undefined);
   },
 };

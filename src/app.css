@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where([data-theme="midnight"], [data-theme="forest"], [data-theme="sunset"], [data-theme="dark"], [data-theme="midnight"] *, [data-theme="forest"] *, [data-theme="sunset"] *, [data-theme="dark"] *));
 
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -18,11 +19,52 @@
   /* Standardized Border Radii */
   --radius-xs: 4px;
   --radius-sm: 6px;
+  --radius-control: 8px;
   --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-island: 16px;
+  --radius-input: 10px;
   --radius-card: 12px;
+  --radius-lg: 14px;
+  --radius-panel: 16px;
+  --radius-island: 16px;
+  --radius-modal: 16px;
   --radius-pill: 9999px;
+
+  --sidebar-width-default: 240px;
+  --sidebar-width-min: 200px;
+  --sidebar-width-max: 380px;
+
+  --notelist-width-default: 300px;
+  --notelist-width-min: 240px;
+  --notelist-width-max: 480px;
+
+  --editor-min-width: 360px;
+  --titlebar-height: 38px;
+  --panel-header-height: 44px;
+  --tabbar-height: 44px;
+  --toolbar-height: 36px;
+  --statusbar-height: 28px;
+
+  --density-nav-row-height: 32px;
+  --density-nav-row-py: 6px;
+  --density-card-padding: 10px 12px;
+  --density-card-gap: 8px;
+  --density-tab-height: 28px;
+}
+
+:root[data-density="compact"] {
+  --density-nav-row-height: 28px;
+  --density-nav-row-py: 3px;
+  --density-card-padding: 7px 10px;
+  --density-card-gap: 6px;
+  --density-tab-height: 24px;
+}
+
+:root[data-density="spacious"] {
+  --density-nav-row-height: 36px;
+  --density-nav-row-py: 8px;
+  --density-card-padding: 13px 14px;
+  --density-card-gap: 10px;
+  --density-tab-height: 30px;
 }
 
 /* ==========================================================================
@@ -32,18 +74,24 @@
 /* 1. Warm Paper (Warm cream/parchment light theme - Default) */
 :root[data-theme="warm-paper"] {
   --bg-titlebar: #ede5d8;
+  --bg-window: #ede5d8;
   --bg-canvas: #ede5d8;
   --bg-sidebar: #fbf8f2;
   --bg-sidebar-hover: #f3ede2;
   --bg-sidebar-active: #ebdccb;
   --bg-notelist: #f3ede2;
   --bg-notelist-card: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #eadecb;
+  --bg-card-active: #faeed9;
   --bg-notelist-hover: #eadecb;
   --bg-notelist-active: #faeed9;
+  --border-card-active: #c48137;
   --bg-editor: #fbf8f2;
   --bg-toolbar: #fbf8f2;
   --bg-tabbar: #ede5d8;
   --bg-tab-active: #fbf8f2;
+  --border-tab-active: #d9cdbe;
   --bg-tab-hover: #e4dacb;
   --bg-statusbar: #f3ede2;
   --bg-modal: #fbf8f2;
@@ -51,13 +99,14 @@
 
   --text-primary: #2c221e;
   --text-secondary: #5c4c44;
-  --text-tertiary: #8c786c;
-  --text-muted: #ab988c;
+  --text-tertiary: #685950;
+  --text-muted: #655a53;
 
   --accent: #c48137;
   --accent-hover: #b0702a;
   --accent-light: rgba(196, 129, 55, 0.14);
   --accent-text: #8a4f15;
+  --accent-contrast: #ffffff;
 
   --border: rgba(44, 34, 30, 0.12);
   --border-subtle: rgba(44, 34, 30, 0.06);
@@ -69,6 +118,8 @@
   --shadow-sm: 0 1px 3px rgba(44, 34, 30, 0.05);
   --shadow-md: 0 4px 14px rgba(44, 34, 30, 0.08);
   --shadow-lg: 0 12px 32px rgba(44, 34, 30, 0.12);
+  --shadow-panel: 0 2px 10px rgba(44, 34, 30, 0.05);
+  --shadow-card: 0 1px 3px rgba(44, 34, 30, 0.04);
 
   --scrollbar-thumb: #d9cdbe;
   --scrollbar-thumb-hover: #c4b5a3;
@@ -78,18 +129,24 @@
 :root[data-theme="midnight"],
 :root[data-theme="dark"] {
   --bg-titlebar: #0d1218;
+  --bg-window: #0d1218;
   --bg-canvas: #090e13;
   --bg-sidebar: #121820;
   --bg-sidebar-hover: rgba(255, 255, 255, 0.06);
   --bg-sidebar-active: rgba(56, 189, 248, 0.14);
   --bg-notelist: #141b24;
   --bg-notelist-card: #1f2a38;
+  --bg-card: #1f2a38;
+  --bg-card-hover: #273647;
+  --bg-card-active: #1d3652;
   --bg-notelist-hover: #273647;
   --bg-notelist-active: #1d3652;
+  --border-card-active: #38bdf8;
   --bg-editor: #121820;
   --bg-toolbar: #121820;
   --bg-tabbar: #0d1218;
   --bg-tab-active: #121820;
+  --border-tab-active: rgba(255, 255, 255, 0.15);
   --bg-tab-hover: rgba(255, 255, 255, 0.04);
   --bg-statusbar: #0d1218;
   --bg-modal: #18202b;
@@ -97,13 +154,14 @@
 
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
-  --text-tertiary: #64748b;
-  --text-muted: #475569;
+  --text-tertiary: #99a3b2;
+  --text-muted: #9ca3ae;
 
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
   --accent-light: rgba(56, 189, 248, 0.15);
   --accent-text: #38bdf8;
+  --accent-contrast: #090e13;
 
   --border: rgba(255, 255, 255, 0.10);
   --border-subtle: rgba(255, 255, 255, 0.06);
@@ -115,6 +173,8 @@
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.7);
+  --shadow-panel: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3);
 
   --scrollbar-thumb: #283546;
   --scrollbar-thumb-hover: #3a4c63;
@@ -123,18 +183,24 @@
 /* 3. Forest (Refreshing nature green dark theme) */
 :root[data-theme="forest"] {
   --bg-titlebar: #0b1510;
+  --bg-window: #0b1510;
   --bg-canvas: #08100c;
   --bg-sidebar: #101c16;
   --bg-sidebar-hover: rgba(255, 255, 255, 0.06);
   --bg-sidebar-active: rgba(16, 185, 129, 0.16);
   --bg-notelist: #13221b;
   --bg-notelist-card: #1d3328;
+  --bg-card: #1d3328;
+  --bg-card-hover: #254233;
+  --bg-card-active: #1e4d36;
   --bg-notelist-hover: #254233;
   --bg-notelist-active: #1e4d36;
+  --border-card-active: #10b981;
   --bg-editor: #101c16;
   --bg-toolbar: #101c16;
   --bg-tabbar: #0b1510;
   --bg-tab-active: #101c16;
+  --border-tab-active: rgba(255, 255, 255, 0.15);
   --bg-tab-hover: rgba(255, 255, 255, 0.04);
   --bg-statusbar: #0b1510;
   --bg-modal: #16271e;
@@ -142,13 +208,14 @@
 
   --text-primary: #ecfdf5;
   --text-secondary: #a7f3d0;
-  --text-tertiary: #689780;
-  --text-muted: #456956;
+  --text-tertiary: #a1bfb0;
+  --text-muted: #abbcb3;
 
   --accent: #10b981;
   --accent-hover: #059669;
   --accent-light: rgba(16, 185, 129, 0.18);
   --accent-text: #34d399;
+  --accent-contrast: #08100c;
 
   --border: rgba(255, 255, 255, 0.10);
   --border-subtle: rgba(255, 255, 255, 0.06);
@@ -160,6 +227,8 @@
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.7);
+  --shadow-panel: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3);
 
   --scrollbar-thumb: #223c2f;
   --scrollbar-thumb-hover: #2f5442;
@@ -168,18 +237,24 @@
 /* 4. Ocean (Clean airy light blue theme) */
 :root[data-theme="ocean"] {
   --bg-titlebar: #dce7f2;
+  --bg-window: #dce7f2;
   --bg-canvas: #d5e3ef;
   --bg-sidebar: #f0f5fa;
   --bg-sidebar-hover: #e4ecf3;
   --bg-sidebar-active: #d4e3ef;
   --bg-notelist: #e2ecf5;
   --bg-notelist-card: #ffffff;
+  --bg-card: #ffffff;
+  --bg-card-hover: #d5e4ef;
+  --bg-card-active: #cbe1f2;
   --bg-notelist-hover: #d5e4ef;
   --bg-notelist-active: #cbe1f2;
+  --border-card-active: #0284c7;
   --bg-editor: #f0f5fa;
   --bg-toolbar: #f0f5fa;
   --bg-tabbar: #dce7f2;
   --bg-tab-active: #f0f5fa;
+  --border-tab-active: #cadbe9;
   --bg-tab-hover: #d3e1ed;
   --bg-statusbar: #e2ecf5;
   --bg-modal: #ffffff;
@@ -187,13 +262,14 @@
 
   --text-primary: #0c2338;
   --text-secondary: #335372;
-  --text-tertiary: #62809e;
-  --text-muted: #8aa3bd;
+  --text-tertiary: #4a6077;
+  --text-muted: #505f6e;
 
   --accent: #0284c7;
   --accent-hover: #0369a1;
   --accent-light: rgba(2, 132, 199, 0.15);
   --accent-text: #0369a1;
+  --accent-contrast: #ffffff;
 
   --border: rgba(12, 35, 56, 0.12);
   --border-subtle: rgba(12, 35, 56, 0.06);
@@ -205,6 +281,8 @@
   --shadow-sm: 0 1px 3px rgba(12, 35, 56, 0.06);
   --shadow-md: 0 4px 14px rgba(12, 35, 56, 0.09);
   --shadow-lg: 0 12px 32px rgba(12, 35, 56, 0.13);
+  --shadow-panel: 0 2px 10px rgba(12, 35, 56, 0.05);
+  --shadow-card: 0 1px 3px rgba(12, 35, 56, 0.04);
 
   --scrollbar-thumb: #cadbe9;
   --scrollbar-thumb-hover: #b4cbdd;
@@ -222,6 +300,9 @@
   --bg-sidebar-active: #E4D1FA;
   --bg-notelist: #F4EBFB;
   --bg-notelist-card: #FCF8FE;
+  --bg-card: #FCF8FE;
+  --bg-card-hover: #F8F1FD;
+  --bg-card-active: #F1E8FA;
   --bg-notelist-hover: #F8F1FD;
   --bg-notelist-active: #F1E8FA;
   --border-card-active: #9D76F5;
@@ -237,8 +318,8 @@
 
   --text-primary: #1E1233;
   --text-secondary: #5A4B70;
-  --text-tertiary: #8B7D9E;
-  --text-muted: #A697BC;
+  --text-tertiary: #60566d;
+  --text-muted: #5f566b;
 
   --accent: #8A4EF5;
   --accent-hover: #793DE3;
@@ -256,6 +337,8 @@
   --shadow-sm: 0 1px 3px rgba(44, 26, 74, 0.05);
   --shadow-md: 0 4px 14px rgba(44, 26, 74, 0.08);
   --shadow-lg: 0 12px 32px rgba(44, 26, 74, 0.12);
+  --shadow-panel: 0 2px 10px rgba(44, 26, 74, 0.05);
+  --shadow-card: 0 1px 3px rgba(44, 26, 74, 0.04);
 
   --scrollbar-thumb: #D8CCE8;
   --scrollbar-thumb-hover: #C5B5D8;
@@ -264,18 +347,24 @@
 /* 6. Sunset (Warm vibrant plum dark theme) */
 :root[data-theme="sunset"] {
   --bg-titlebar: #1a1215;
+  --bg-window: #1a1215;
   --bg-canvas: #150d10;
   --bg-sidebar: #22181c;
   --bg-sidebar-hover: rgba(255, 255, 255, 0.06);
   --bg-sidebar-active: rgba(249, 115, 22, 0.16);
   --bg-notelist: #271c21;
   --bg-notelist-card: #3a2730;
+  --bg-card: #3a2730;
+  --bg-card-hover: #48313c;
+  --bg-card-active: #4d2737;
   --bg-notelist-hover: #48313c;
   --bg-notelist-active: #4d2737;
+  --border-card-active: #f97316;
   --bg-editor: #22181c;
   --bg-toolbar: #22181c;
   --bg-tabbar: #1a1215;
   --bg-tab-active: #22181c;
+  --border-tab-active: rgba(255, 255, 255, 0.15);
   --bg-tab-hover: rgba(255, 255, 255, 0.04);
   --bg-statusbar: #1a1215;
   --bg-modal: #2d2026;
@@ -283,13 +372,14 @@
 
   --text-primary: #fdf2f4;
   --text-secondary: #d6a8b4;
-  --text-tertiary: #9d7380;
-  --text-muted: #6d4d57;
+  --text-tertiary: #bb9ea7;
+  --text-muted: #b3a2a8;
 
   --accent: #f97316;
   --accent-hover: #ea580c;
   --accent-light: rgba(249, 115, 22, 0.18);
   --accent-text: #fb923c;
+  --accent-contrast: #ffffff;
 
   --border: rgba(255, 255, 255, 0.10);
   --border-subtle: rgba(255, 255, 255, 0.06);
@@ -301,15 +391,19 @@
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 16px 36px rgba(0, 0, 0, 0.7);
+  --shadow-panel: 0 4px 14px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.3);
 
   --scrollbar-thumb: #412f36;
   --scrollbar-thumb-hover: #583f49;
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
 }
 
 body {
@@ -319,6 +413,17 @@ body {
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Cold profile before bootstrap_app resolves saved theme: expose native theme background instead of Lavender default */
+:root[data-theme-pending="1"],
+:root[data-theme-pending="1"] body {
+  background: transparent !important;
+}
+
+:root[data-theme-pending="1"] body {
+  opacity: 0;
+  visibility: hidden;
 }
 
 /* Custom Scrollbars */
@@ -355,7 +460,7 @@ body {
   min-height: 100%;
   color: var(--text-primary);
   user-select: text;
-  line-height: 1.75;
+  line-height: var(--editor-line-height, 1.3);
   font-family: var(--font-sans);
   cursor: text;
   display: block;
@@ -367,8 +472,12 @@ body {
 }
 
 .ProseMirror p {
-  margin-bottom: 1.15em;
-  line-height: 1.75;
+  margin-bottom: var(--editor-paragraph-spacing, 0em);
+  line-height: inherit;
+}
+
+.ProseMirror > p:last-child {
+  margin-bottom: 0;
 }
 
 .ProseMirror h1 {
@@ -407,12 +516,41 @@ body {
 .ProseMirror ul,
 .ProseMirror ol {
   padding-left: 1.6em;
-  margin-bottom: 1.15em;
+  margin-bottom: 0.75em;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) {
+  list-style-type: disc;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: circle;
+}
+
+.ProseMirror ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) ul:not([data-type="taskList"]) {
+  list-style-type: square;
+}
+
+.ProseMirror ol {
+  list-style-type: decimal;
+}
+
+.ProseMirror li > ul,
+.ProseMirror li > ol {
+  margin-top: 0.2em;
+  margin-bottom: 0.2em;
 }
 
 .ProseMirror li {
-  margin-bottom: 0.35em;
-  line-height: 1.65;
+  margin-bottom: 0.25em;
+  line-height: var(--editor-line-height, 1.3);
+}
+
+.ProseMirror li p,
+.ProseMirror ul[data-type="taskList"] li p,
+.ProseMirror th p,
+.ProseMirror td p {
+  margin-bottom: 0;
 }
 
 /* Task lists / Checklists */
@@ -426,12 +564,12 @@ ul[data-type="taskList"] li {
   display: flex;
   align-items: flex-start;
   gap: 0.55em;
-  margin-bottom: 0.4em;
+  margin-bottom: 0.35em;
 }
 
 ul[data-type="taskList"] li > label {
   user-select: none;
-  margin-top: 0.2em;
+  margin-top: max(0px, calc((1em * var(--editor-line-height, 1.3) - 17px) / 2));
 }
 
 ul[data-type="taskList"] li > label input[type="checkbox"] {
@@ -497,13 +635,29 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 /* Tables */
+.ProseMirror .tableWrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 1em 0;
+}
+
 .ProseMirror table {
   border-collapse: collapse;
   width: 100%;
   margin: 1em 0;
-  overflow: hidden;
   border-radius: 6px;
   border: 1px solid var(--border);
+}
+
+.ProseMirror > table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ProseMirror .tableWrapper > table {
+  margin: 0;
+  min-width: 100%;
 }
 
 .ProseMirror th,
@@ -511,6 +665,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   border: 1px solid var(--border);
   padding: 8px 12px;
   text-align: left;
+  position: relative;
 }
 
 .ProseMirror th {
@@ -521,6 +676,22 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .ProseMirror tr:nth-child(even) {
   background-color: var(--border-subtle);
+}
+
+.ProseMirror.resize-cursor {
+  cursor: col-resize;
+}
+
+.ProseMirror .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -2px;
+  width: 4px;
+  background-color: var(--accent);
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: 20;
 }
 
 /* Images */
@@ -549,6 +720,20 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   color: #000000;
   padding: 0.1em 0.25em;
   border-radius: 2px;
+}
+
+/* Find & Replace inline match decorations */
+.ProseMirror .editor-find-highlight {
+  background-color: var(--accent-light);
+  border-radius: 2px;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.ProseMirror .editor-find-highlight-active {
+  background-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  outline: 1.5px solid var(--border-focus);
+  border-radius: 2px;
+  color: var(--text-primary);
 }
 
 /* Placeholders */
@@ -583,16 +768,6 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   line-height: 1.6;
 }
 
-.note-metadata-line {
-  color: var(--text-tertiary);
-  font-size: 0.85em;
-  margin-bottom: 1.25em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-
 .note-hero-banner {
   width: 100%;
   max-height: 240px;
@@ -610,12 +785,16 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 :root {
   --workspace-gutter: 10px;
+  --panel-gutter: 10px;
   --panel-radius: 16px;
   --panel-border: 1px solid var(--border-subtle);
-  --panel-shadow: 0 2px 10px rgba(44, 26, 74, 0.05);
+  --panel-shadow: var(--shadow-panel, 0 2px 10px rgba(0, 0, 0, 0.05));
   --sidebar-min-width: 200px;
-  --notelist-min-width: 250px;
-  --editor-min-width: 320px;
+  --notelist-min-width: 240px;
+}
+
+.transition-none {
+  transition: none !important;
 }
 
 .workspace-container {
@@ -646,7 +825,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .sidebar-panel {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-width: var(--sidebar-min-width);
   height: 100%;
@@ -655,7 +834,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .notelist-panel {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-direction: column;
   min-width: var(--notelist-min-width);
   height: 100%;
@@ -663,6 +842,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 .editor-panel {
+  container-type: inline-size;
   display: flex;
   flex: 1 1 0%;
   flex-direction: column;
@@ -726,7 +906,8 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 /* Notes list: consistent header inset, card rhythm and readable card content. */
 .panel-header-bar {
-  min-height: 44px;
+  height: var(--panel-header-height, 44px);
+  min-height: var(--panel-header-height, 44px);
   padding: 0 14px;
   box-sizing: border-box;
 }
@@ -747,10 +928,10 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   width: 100%;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border: 1px solid #ECE4F7;
-  border-radius: 12px;
-  background: var(--bg-notelist-card, #FCF8FE);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-card, var(--bg-notelist-card, #FCF8FE));
+  box-shadow: var(--shadow-card, var(--shadow-sm));
   text-align: left;
   cursor: pointer;
   user-select: none;
@@ -761,15 +942,20 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   margin-bottom: 0;
 }
 
+.notelist-empty-state {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .notelist-card-item:hover {
   border-color: var(--border);
-  background: var(--bg-notelist-hover, #F8F1FD);
+  background: var(--bg-card-hover, var(--bg-notelist-hover, #F8F1FD));
 }
 
 .notelist-card-item.is-selected {
-  border: 1.5px solid var(--border-card-active, #9D76F5);
-  background: var(--bg-notelist-active, #F1E8FA);
-  box-shadow: 0 2px 8px rgba(157, 118, 245, 0.15);
+  border: 1.5px solid var(--border-card-active, var(--accent));
+  background: var(--bg-card-active, var(--bg-notelist-active, #F1E8FA));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 /* Editor toolbar and document: separate tool chrome from the reading canvas. */
@@ -800,6 +986,7 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   transform-origin: top left;
 }
 
@@ -830,6 +1017,11 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   max-width: none !important;
 }
 
+.editor-no-wrap .ProseMirror img {
+  width: auto;
+  max-width: 100%;
+}
+
 .note-header-area {
   margin-bottom: 2px;
 }
@@ -841,15 +1033,15 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 }
 
 .note-metadata-line {
-  gap: 9px;
-  margin-bottom: 18px;
+  color: var(--text-tertiary);
   line-height: 1.5;
 }
 
 .editor-content-container .ProseMirror {
-  min-height: 500px;
-  line-height: 1.7;
-  font-size: 14px;
+  flex: 1 1 auto;
+  min-height: 100%;
+  line-height: var(--editor-line-height, 1.3);
+  font-size: var(--editor-font-size, 15px);
 }
 
 /* Toolbar groups: consistent hit areas without crowding. */
@@ -859,6 +1051,58 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 .editor-panel button {
   -webkit-tap-highlight-color: transparent;
+}
+
+.settings-dialog-surface {
+  min-height: min(460px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  max-width: min(896px, calc(100vw - 32px));
+}
+
+.settings-dialog-content {
+  min-width: 0;
+}
+
+.settings-dialog-content button:focus-visible,
+.settings-dialog-content input:focus-visible,
+.settings-dialog-content a:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.theme-picker-popover {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notelist-context-menu {
+  width: max-content;
+  min-width: min(180px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+
+.shortcut-list {
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-input);
+}
+
+.shortcut-list-row {
+  display: flex;
+  min-height: 21px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 12px;
+}
+
+.shortcut-list-row + .shortcut-list-row {
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* Tab strip and status bar use matching horizontal insets. */
@@ -873,8 +1117,8 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
 
 /* Search/replace controls should align with the toolbar content. */
 .editor-panel .border-b.flex.flex-wrap {
-  padding: 8px 14px;
-  gap: 8px;
+  padding: 4px 14px;
+  gap: 6px;
 }
 
 /* Focus visibility for keyboard users. */
@@ -886,10 +1130,15 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
   outline-offset: 2px;
 }
 
+.editor-panel [role="tab"]:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
 @media (max-width: 1100px) {
   :root {
     --sidebar-min-width: 200px;
-    --notelist-min-width: 250px;
+    --notelist-min-width: 240px;
     --editor-min-width: 320px;
   }
 
@@ -908,11 +1157,140 @@ ul[data-type="taskList"] li[data-checked="true"] > div {
     width: 6px;
   }
 
-  .editor-page-container {
-    padding-inline: 8px;
-  }
-
   .editor-content-container {
     padding: 22px 18px 36px;
   }
+}
+
+
+/* Refined floating status capsule matching the target desktop composition. */
+.editor-panel > footer {
+  flex: 0 0 30px;
+  min-height: 30px;
+  height: 30px;
+  margin: 0 10px 10px;
+  padding: 0 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgba(44, 26, 74, 0.035);
+  white-space: nowrap;
+}
+
+/* Keep the trash footer quiet; destructive action lives in the header only. */
+.trash-summary-footer {
+  min-height: 30px;
+  padding: 0 14px;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+
+@container (max-width: 539.98px) {
+  .editor-panel [role="tablist"] > * {
+    min-width: 96px;
+    max-width: min(200px, 100%);
+  }
+
+  .statusbar-position,
+  .statusbar-position-separator {
+    display: none;
+  }
+
+  .editor-panel > footer {
+    margin-inline: 6px;
+    padding-inline: 10px;
+  }
+
+  .editor-panel > footer > div {
+    gap: 8px;
+  }
+}
+
+@container (max-width: 399.98px) {
+  .statusbar-word-count,
+  .statusbar-words,
+  .statusbar-word-separator,
+  .statusbar-backlink-separator,
+  .statusbar-backlinks {
+    display: none;
+  }
+
+  .editor-panel > footer {
+    padding-inline: 8px;
+  }
+}
+
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > button,
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > [role="button"],
+:root[data-density="compact"] .sidebar-panel .overflow-y-auto > div > .group\/tag,
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > button,
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > [role="button"],
+:root[data-density="spacious"] .sidebar-panel .overflow-y-auto > div > .group\/tag {
+  min-height: var(--density-nav-row-height);
+  padding-top: var(--density-nav-row-py);
+  padding-bottom: var(--density-nav-row-py);
+}
+
+:root[data-density="compact"] .notelist-cards-container,
+:root[data-density="spacious"] .notelist-cards-container {
+  gap: var(--density-card-gap);
+}
+
+:root[data-density="compact"] .notelist-card-item,
+:root[data-density="spacious"] .notelist-card-item {
+  padding: var(--density-card-padding);
+}
+
+:root[data-density="compact"] .editor-panel [role="tablist"] > *,
+:root[data-density="spacious"] .editor-panel [role="tablist"] > * {
+  height: var(--density-tab-height);
+}
+
+/* Custom Range Slider (Editor Settings & Zoom) */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: var(--border-subtle);
+  border-radius: var(--radius-pill);
+  outline: none;
+  cursor: pointer;
+  transition: background 150ms ease;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-modal, #ffffff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-modal, #ffffff);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  transition: transform 150ms ease, box-shadow 150ms ease;
+}
+
+input[type="range"]::-moz-range-thumb:hover {
+  transform: scale(1.15);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
 }

@@ -13,6 +13,10 @@ pub struct Database {
 
 impl Database {
     pub fn new(vault_path: PathBuf) -> Result<Self, String> {
+        Self::open_with_options(vault_path, true)
+    }
+
+    pub fn open_with_options(vault_path: PathBuf, allow_seed_defaults: bool) -> Result<Self, String> {
         let notebox_dir = vault_path.join(".notebox");
         let legacy_noteflow_dir = vault_path.join(".noteflow");
         let legacy_vellum_dir = vault_path.join(".vellum");
@@ -30,11 +34,14 @@ impl Database {
         // Migrate from legacy noteflow.db or vellum.db if notebox.db does not exist yet
         if !db_path.exists() {
             if legacy_db_path.exists() {
-                let _ = fs::copy(&legacy_db_path, &db_path);
+                fs::copy(&legacy_db_path, &db_path)
+                    .map_err(|e| format!("Failed to migrate legacy noteflow.db: {}", e))?;
             } else if legacy_vellum_db_path.exists() {
-                let _ = fs::copy(&legacy_vellum_db_path, &db_path);
+                fs::copy(&legacy_vellum_db_path, &db_path)
+                    .map_err(|e| format!("Failed to migrate legacy vellum.db: {}", e))?;
             } else if fallback_db_in_new_dir.exists() {
-                let _ = fs::copy(&fallback_db_in_new_dir, &db_path);
+                fs::copy(&fallback_db_in_new_dir, &db_path)
+                    .map_err(|e| format!("Failed to copy fallback noteflow.db: {}", e))?;
             }
         }
 
@@ -51,6 +58,15 @@ impl Database {
         }
 
         let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open SQLite database: {}", e))?;
+
+        if !allow_seed_defaults {
+            let qc: String = conn
+                .query_row("PRAGMA quick_check", [], |r| r.get(0))
+                .map_err(|e| format!("SQLite quick_check failed (corrupted database): {}", e))?;
+            if !qc.eq_ignore_ascii_case("ok") {
+                return Err(format!("Corrupted SQLite database: {}", qc));
+            }
+        }
 
         // Enable foreign keys and WAL mode for optimal performance and concurrency
         conn.execute_batch(
@@ -72,42 +88,141 @@ impl Database {
             .map_err(|e| format!("Failed to create smart_folders table: {}", e))?;
         
         // FTS5 table
-        let _ = conn.execute(schema::CREATE_FTS_TABLE, []);
+        conn.execute(schema::CREATE_FTS_TABLE, [])
+            .map_err(|e| format!("Failed to create FTS table: {}", e))?;
 
         // Migrations for existing databases
-        let _ = conn.execute("ALTER TABLE notes ADD COLUMN has_checklist BOOLEAN DEFAULT 0", []);
+        let has_checklist_col: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('notes') WHERE name = 'has_checklist')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("Failed to inspect notes schema: {}", e))?;
+        if !has_checklist_col {
+            conn.execute("ALTER TABLE notes ADD COLUMN has_checklist BOOLEAN DEFAULT 0", [])
+                .map_err(|e| format!("Failed to migrate has_checklist column: {}", e))?;
+        }
 
         let db = Self {
             conn: Mutex::new(conn),
             vault_path,
         };
 
-        db.purge_old_trash();
-        db.seed_defaults()?;
+        if allow_seed_defaults {
+            db.seed_defaults()?;
+        }
         Ok(db)
     }
 
+    pub fn checkpoint_wal_truncate(&self) {
+        if let Ok(conn) = self.try_lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
+
     pub fn purge_old_trash(&self) -> u32 {
-        let conn = self.lock();
-        let mut stmt = match conn.prepare("SELECT id, file_path FROM notes WHERE is_trash = 1 AND updated_at < datetime('now', '-30 days')") {
-            Ok(s) => s,
-            Err(_) => return 0,
-        };
-        let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
-            Ok(r) => r,
-            Err(_) => return 0,
+        let expired: Vec<(String, String)> = {
+            let conn = self.lock();
+            let mut stmt = match conn.prepare("SELECT id, file_path FROM notes WHERE is_trash = 1 AND updated_at < datetime('now', '-30 days')") {
+                Ok(s) => s,
+                Err(_) => return 0,
+            };
+            let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                Ok(r) => r,
+                Err(_) => return 0,
+            };
+            rows.flatten().collect()
         };
 
-        let mut count = 0;
-        for r in rows.flatten() {
-            let (id, file_path) = r;
+        if expired.is_empty() {
+            return 0;
+        }
+
+        for (_, file_path) in &expired {
             let full_path = self.vault_path.join(file_path);
             let _ = fs::remove_file(full_path);
+        }
+
+        let conn = self.lock();
+        let mut count = 0;
+        for (id, _) in expired {
             let _ = conn.execute("DELETE FROM notes_fts WHERE note_id = ?1", [&id]);
             let _ = conn.execute("DELETE FROM notes WHERE id = ?1", [&id]);
             count += 1;
         }
         count
+    }
+
+    pub fn sync_checklist_flags(&self) {
+        let candidates: Vec<(String, String, i64)> = {
+            let conn = self.lock();
+            let mut stmt = match conn.prepare("SELECT id, file_path, has_checklist FROM notes WHERE is_trash = 0 AND locked = 0") {
+                Ok(s) => s,
+                Err(_) => return,
+            };
+            let rows = match stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))) {
+                Ok(r) => r,
+                Err(_) => return,
+            };
+            rows.flatten().collect()
+        };
+
+        let mut to_mark_has = Vec::new();
+        let mut to_mark_none = Vec::new();
+        for (id, file_path, current_flag) in candidates {
+            let full_path = self.vault_path.join(&file_path);
+            if let Ok(content) = fs::read_to_string(&full_path) {
+                let lower = content.to_lowercase();
+                let has = lower.contains("- [ ]")
+                    || lower.contains("- [x]")
+                    || lower.contains("* [ ]")
+                    || lower.contains("* [x]")
+                    || lower.contains("+ [ ]")
+                    || lower.contains("+ [x]")
+                    || lower.contains("[ ]")
+                    || lower.contains("[x]")
+                    || lower.contains("data-type=\"taskitem\"")
+                    || lower.contains("data-type=\"tasklist\"")
+                    || lower.contains("task-list-item");
+                if has && current_flag == 0 {
+                    to_mark_has.push(id);
+                } else if !has && current_flag != 0 {
+                    to_mark_none.push(id);
+                }
+            }
+        }
+
+        if to_mark_has.is_empty() && to_mark_none.is_empty() {
+            return;
+        }
+
+        let conn = self.lock();
+        if let Ok(tx) = conn.unchecked_transaction() {
+            for id in to_mark_has {
+                let _ = tx.execute("UPDATE notes SET has_checklist = 1 WHERE id = ?1", [&id]);
+            }
+            for id in to_mark_none {
+                let _ = tx.execute("UPDATE notes SET has_checklist = 0 WHERE id = ?1", [&id]);
+            }
+            let _ = tx.commit();
+        }
+    }
+
+    pub fn checklist_sync_marker_path(&self) -> PathBuf {
+        self.vault_path.join(".notebox").join(".checklist_synced_v1")
+    }
+
+    /// Runs the legacy O(N) disk scan at most once per vault, persisting a marker
+    /// so subsequent startups never re-read every Markdown file from disk.
+    pub fn sync_checklist_flags_if_needed(&self) -> bool {
+        let marker = self.checklist_sync_marker_path();
+        if marker.exists() {
+            return false;
+        }
+        self.sync_checklist_flags();
+        let _ = fs::write(&marker, b"1");
+        true
     }
 
     pub fn get_vault_path(&self) -> PathBuf {
@@ -120,6 +235,12 @@ impl Database {
 
     pub fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.conn.lock().expect("Database mutex poisoned")
+    }
+
+    pub fn try_lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|e| format!("Database mutex error: {}", e))
     }
 
     pub fn seed_defaults(&self) -> Result<(), String> {
@@ -217,12 +338,20 @@ Notebox helps you capture thoughts quickly, keep them organized, and turn ideas 
 4. **Obsidian-Style Freedom**
    - All notes are plain **Markdown (.md)** files inside your vault folder.
    - You can open, edit, sync, or git-commit your notes anytime using any tool.
-   - Link notes together using `[[Note Title]]` wiki-links!
+   - Search across note titles and content locally with SQLite FTS5 (**Ctrl+K**).
 
 ---
 
-### 🚀 Interactive Checklist Example
+### 🚀 How to Use Checklists in Notebox
+Checklists let you track tasks, action items, and todos seamlessly:
+- **Toolbar Button**: Click the checklist checkbox icon in the editor formatting bar.
+- **Keyboard Shortcut**: Press **Ctrl+Shift+C** (or **Cmd+Shift+C** on macOS) anywhere on a line.
+- **Markdown Shorthand**: Type `- [ ] ` or `[ ] ` followed by your task.
+- **Interactive Toggling**: Click directly on any checkbox in the editor to toggle it done.
+- **Smart Folder & Note Card Badge**: Notes with checklists display a **CheckSquare** badge on their cards and appear in **Quick Access > Checklists** in the sidebar.
+
 - [x] Download and open Notebox
+- [ ] Try creating a checklist with **Ctrl+Shift+C**
 - [ ] Try creating a new scratch tab with **Ctrl+T**
 - [ ] Select your favorite theme palette from the switcher
 - [ ] Pin your most important notes with **Ctrl+Shift+P**
@@ -258,69 +387,29 @@ Notebox helps you capture thoughts quickly, keep them organized, and turn ideas 
                     (&welcome_id, "Welcome to Notebox", welcome_content, "#welcome #notebox"),
                 );
             }
+
+            // Freshly seeded vault already has accurate has_checklist flags
+            let _ = fs::write(self.checklist_sync_marker_path(), b"1");
         }
 
         Ok(())
     }
 }
 
-pub fn default_vault_path() -> PathBuf {
-    let docs_notebox = dirs::document_dir().map(|d| d.join("Notebox"));
-    let docs_noteflow = dirs::document_dir().map(|d| d.join("NoteFlow"));
-    let docs_vellum = dirs::document_dir().map(|d| d.join("Vellum"));
+pub fn resolve_vault_path_with_override(env_override: Option<&str>) -> PathBuf {
+    let env = crate::vault::resolver::VaultEnvironment {
+        env_vault_override: env_override.map(|s| s.to_string()),
+        ..crate::vault::resolver::VaultEnvironment::from_system()
+    };
+    match crate::vault::resolver::resolve_startup_vault(&env) {
+        crate::vault::resolver::ResolvedVaultStartup::Ready { vault_path, .. } => vault_path,
+        crate::vault::resolver::ResolvedVaultStartup::Blocked { status } => {
+            PathBuf::from(status.vault_path)
+        }
+    }
+}
 
-    if let Some(ref nb) = docs_notebox {
-        if nb.exists() {
-            return nb.clone();
-        }
-    }
-    if let Some(ref nf) = docs_noteflow {
-        if nf.exists() {
-            if let Some(ref nb) = docs_notebox {
-                let _ = fs::rename(nf, nb);
-                if nb.exists() {
-                    return nb.clone();
-                }
-            }
-            return nf.clone();
-        }
-    }
-    if let Some(ref vl) = docs_vellum {
-        if vl.exists() {
-            if let Some(ref nb) = docs_notebox {
-                let _ = fs::rename(vl, nb);
-                if nb.exists() {
-                    return nb.clone();
-                }
-            }
-            return vl.clone();
-        }
-    }
-    if let Some(nb) = docs_notebox {
-        return nb;
-    }
-    if let Some(home) = dirs::home_dir() {
-        let home_nb = home.join("Notebox");
-        let home_nf = home.join("NoteFlow");
-        let home_vl = home.join("Vellum");
-        if home_nb.exists() {
-            return home_nb;
-        }
-        if home_nf.exists() {
-            let _ = fs::rename(&home_nf, &home_nb);
-            if home_nb.exists() {
-                return home_nb;
-            }
-            return home_nf;
-        }
-        if home_vl.exists() {
-            let _ = fs::rename(&home_vl, &home_nb);
-            if home_nb.exists() {
-                return home_nb;
-            }
-            return home_vl;
-        }
-        return home_nb;
-    }
-    PathBuf::from("Notebox")
+pub fn default_vault_path() -> PathBuf {
+    let env_val = std::env::var("NOTEBOX_VAULT_DIR").ok();
+    resolve_vault_path_with_override(env_val.as_deref())
 }
