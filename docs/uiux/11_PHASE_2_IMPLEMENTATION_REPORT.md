@@ -3,7 +3,7 @@
 
 - **Project:** Notebox (Svelte 5 + TypeScript + Tauri v2 + Tailwind CSS v4)
 - **Branch:** `feature/ui-refined-package`
-- **Workspace:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`
+- **Workspace:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`
 - **Date:** November 2026
 - **Status:** Complete — Fully Implemented & Verified
 

@@ -3,7 +3,7 @@
 **Repository:** `RetsardCo/Notebox` (`noteflow`)
 **Branch:** `feature/ui-refined-package`
 **Baseline Commit:** `792cc59fa2d552a63834f45fe9b05d93acaa8292` (Phase 2 Release)
-**Scope:** Combined Phase 2.1 startup/typography/list fixes, Phase 2.2 security/selection fixes, all 4 release-blocker remediations, and Configurable Tab Auto-Follow (`Settings > Editor > Tab Behavior`). Zero commits, zero staging, zero pushes, and zero access to live vault `C:\Users\Kurados\Documents\Notebox`.
+**Scope:** Combined Phase 2.1 startup/typography/list fixes, Phase 2.2 security/selection fixes, all 4 release-blocker remediations, and Configurable Tab Auto-Follow (`Settings > Editor > Tab Behavior`). Zero commits, zero staging, zero pushes, and zero access to live vault `C:\Users\[LOCAL_USER]\Documents\Notebox`.
 **Companion Architecture Design:** [VAULT_STORAGE_AND_MIGRATION_AUDIT.md](./VAULT_STORAGE_AND_MIGRATION_AUDIT.md) (design-only; updated to `%LOCALAPPDATA%\Notebox\` binaries, `%APPDATA%\Notebox\config.json` pointer, and `%LOCALAPPDATA%\NoteboxData\vault\` default user-data directory; migration NOT implemented)
 
 ---
@@ -28,8 +28,8 @@ All 3 earlier release-blocking code defects, the async image-hydration hardening
 - **`git rev-parse HEAD`:** `792cc59fa2d552a63834f45fe9b05d93acaa8292` (`feature/ui-refined-package`)
 - **Staged Files (`git diff --cached --name-only`):** `0` (zero staged, zero commits, zero pushes)
 - **Running `notebox.exe` Processes:** `0`
-- **Live Vault `C:\Users\Kurados\Documents\Notebox`:** Untouched (`0` reads/writes/access)
-- **`git diff --stat`:** `24 files changed, 3110 insertions(+), 424 deletions(-)` (with `25` untracked release files including [tabAutoFollow.ts](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/utils/tabAutoFollow.ts) = `49` total staging candidates; `.vitest/json/output.json` excluded)
+- **Live Vault `C:\Users\[LOCAL_USER]\Documents\Notebox`:** Untouched (`0` reads/writes/access)
+- **`git diff --stat`:** `24 files changed, 3110 insertions(+), 424 deletions(-)` (with `25` untracked release files including [tabAutoFollow.ts](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/utils/tabAutoFollow.ts) = `49` total staging candidates; `.vitest/json/output.json` excluded)
 
 ### Combined Change Ledger (`792cc59` -> Current Uncommitted Working Tree)
 - **Phase 2.1 (Startup P0/P1 `RC-1..RC-4`, Typography, Lists & Markdown):**

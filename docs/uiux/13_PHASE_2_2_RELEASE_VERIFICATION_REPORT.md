@@ -98,9 +98,9 @@ Both generated installers were independently tested for unattended installation:
 - **Execution Command:** `Start-Process -FilePath ".\Notebox_0.1.0_x64-setup.exe" -ArgumentList "/S" -Wait -PassThru`
 - **Exit Code:** `0` (Success, Process ID `47216`).
 - **Installed Payload:**
-  - Installed binary: `C:\Users\Kurados\AppData\Local\Temp\NoteboxVerifyAudit\notebox.exe` (7,028,736 bytes).
+  - Installed binary: `C:\Users\[LOCAL_USER]\AppData\Local\Temp\NoteboxVerifyAudit\notebox.exe` (7,028,736 bytes).
   - Uninstaller: `uninstall.exe` (79,318 bytes).
-  - Start Menu Shortcut: `C:\Users\Kurados\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Notebox.lnk` (1,384 bytes, verified targeting `notebox.exe`).
+  - Start Menu Shortcut: `C:\Users\[LOCAL_USER]\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Notebox.lnk` (1,384 bytes, verified targeting `notebox.exe`).
   - Registry Uninstall Entry: `HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Notebox` (DisplayName: `Notebox`, UninstallString: `uninstall.exe`).
 - **Verdict:** **PASS**
 

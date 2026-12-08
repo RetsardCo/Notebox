@@ -3,7 +3,7 @@
 
 **Project:** Notebox  
 **Repository:** `RetsardCo/Notebox`  
-**Working Directory:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`  
+**Working Directory:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`\
 **Audited Branch:** `feature/ui-refined-package`  
 **Target Commit:** `312979fd8955d09f1504673d0484158b9907b9b4`  
 **Target Remote Branch:** `origin/feature/ui-refined-package` (confirmed contains `312979f`)  
@@ -163,8 +163,8 @@ Modal card styling was measured via computed CSS inside the live WebView2 engine
 | Elevation Shadow | `shadow-2xl` active | `shadow-2xl` active | Viewport elevation | **PASS** |
 
 Native screenshots were captured and verified at:
-- `C:\Users\Kurados\.gemini\antigravity\scratch\audit_screenshots\native_tauri_warm_paper_modal.png` (90,036 bytes)
-- `C:\Users\Kurados\.gemini\antigravity\scratch\audit_screenshots\native_tauri_midnight_modal.png` (97,557 bytes)
+- `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\audit_screenshots\native_tauri_warm_paper_modal.png` (90,036 bytes)
+- `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\audit_screenshots\native_tauri_midnight_modal.png` (97,557 bytes)
 
 ---
 

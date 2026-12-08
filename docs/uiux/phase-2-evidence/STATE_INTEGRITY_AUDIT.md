@@ -1,6 +1,6 @@
 # Notebox — Phase 2 Stage 0 Baseline: State Integrity Audit (`A6–A7` & State Persistence)
 
-**Repository:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`  
+**Repository:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`\
 **Branch / HEAD:** `feature/ui-refined-package` @ `7d45cdc` (`7d45cdc7`)  
 **Stack:** Svelte 5 + TypeScript + Tauri v2 + Rust + SQLite (WAL / FTS5) + TipTap v3  
 **Auditor:** Agent 2 (`p2-state-auditor` — State Integrity Auditor)  

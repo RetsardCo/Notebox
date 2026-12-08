@@ -3,7 +3,7 @@
 **Repository:** `RetsardCo/Notebox` (`noteflow`)
 **Branch:** `feature/ui-refined-package`
 **Baseline Commit:** `792cc59fa2d552a63834f45fe9b05d93acaa8292` (Phase 2 Release, with uncommitted Phase 2.1 work preserved intact)
-**Release State:** Unstaged & Uncommitted (`0` staged files, `0` commits, `0` pushes; live vault `C:\Users\Kurados\Documents\Notebox` untouched; `0` running `notebox.exe`).
+**Release State:** Unstaged & Uncommitted (`0` staged files, `0` commits, `0` pushes; live vault `C:\Users\[LOCAL_USER]\Documents\Notebox` untouched; `0` running `notebox.exe`).
 
 ---
 

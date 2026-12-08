@@ -3,7 +3,7 @@
 **Repository:** `RetsardCo/Notebox` (`noteflow`)
 **Branch:** `feature/ui-refined-package`
 **Baseline Commit:** `792cc59fa2d552a63834f45fe9b05d93acaa8292` (Phase 2 Release)
-**Audit Mode:** Strictly read-only — zero tracked/source files modified, zero commits or pushes performed, zero access to live vault (`C:\Users\Kurados\Documents\Notebox`).
+**Audit Mode:** Strictly read-only — zero tracked/source files modified, zero commits or pushes performed, zero access to live vault (`C:\Users\[LOCAL_USER]\Documents\Notebox`).
 **Editor Typography Investigation:** Kept in [EDITOR_TYPOGRAPHY_AUDIT.md](./EDITOR_TYPOGRAPHY_AUDIT.md).
 
 ---
@@ -19,7 +19,7 @@ On a **500-note uncached vault**, pre-window synchronous disk scanning (`sync_ch
 ## 2. Test Methodology & Cold vs. Warm Definitions
 
 - **Binary Tested:** Unmodified release build compiled directly from `792cc59` (`CARGO_TARGET_DIR=%TEMP%\notebox-audit-target`, `custom-protocol`, `opt-level = 3`, `lto = true`, embedded `build/index.html` and `build/_app/`), because the pre-existing `src-tauri/target/release/notebox.exe` (`09/11/2026`) is pre-Phase 2.
-- **Vault Isolation:** Disposable `%TEMP%` vaults only (`25`-note benchmark vault with `forest` dark theme + `3` open tabs, and `500`-note vault with plain active tab). Zero interaction with `C:\Users\Kurados\Documents\Notebox`.
+- **Vault Isolation:** Disposable `%TEMP%` vaults only (`25`-note benchmark vault with `forest` dark theme + `3` open tabs, and `500`-note vault with plain active tab). Zero interaction with `C:\Users\[LOCAL_USER]\Documents\Notebox`.
 - **Cold Start (App Profile Cold):** Fresh, empty `WEBVIEW2_USER_DATA_FOLDER` per run (new WebView2 profile, GPU/shader/LevelDB caches, newly spawned `msedgewebview2.exe` process tree).
   - *Boundary disclosed:* Resident Edge/WebView2 processes on the host kept OS standby RAM warm for WebView2 runtime DLLs; true post-reboot cold-disk OS paging adds further latency on top of the measured WebView2 init.
 - **Warm Start:** Reuses an already-initialized `WEBVIEW2_USER_DATA_FOLDER` after a warmup run and clean exit of `notebox.exe` and child `msedgewebview2.exe` processes.
@@ -138,4 +138,4 @@ On a **500-note uncached vault**, pre-window synchronous disk scanning (`sync_ch
 ## 6. Known Boundaries & Unverified Items
 
 1. **True Post-Reboot Cold-Disk WebView2 Runtime Paging:** Host Edge/WebView2 processes cached runtime DLLs in standby RAM; post-reboot cold disk adds extra WebView2 init latency, further increasing the value of P0 (hidden-until-ready window) and P1 (overlapping DB setup).
-2. **Live User Vault Characteristics:** By strict safety policy, `C:\Users\Kurados\Documents\Notebox` was never inspected; vault note count, file sizes, image count, or OneDrive sync state on the user's actual vault are unknown (and any large/OneDrive vault directly amplifies RC-2).
+2. **Live User Vault Characteristics:** By strict safety policy, `C:\Users\[LOCAL_USER]\Documents\Notebox` was never inspected; vault note count, file sizes, image count, or OneDrive sync state on the user's actual vault are unknown (and any large/OneDrive vault directly amplifies RC-2).

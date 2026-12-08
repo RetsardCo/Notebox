@@ -1,7 +1,7 @@
 # 01 — Baseline Audit and Technical Inspection
 
 **Project:** Notebox Desktop Application  
-**Repository Path:** `D:\Antigravity\scratch\noteflow` (Junction: `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`)  
+**Repository Path:** `D:\Antigravity\scratch\noteflow` (Junction: `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`)\
 **Active Branch:** `feature/ui-refined-package`  
 **Date:** November 2026  
 **Auditor:** Principal UI/UX Designer & Senior Svelte 5 / Systems Engineer  
@@ -33,7 +33,7 @@ All checks were executed against the pristine baseline repository before applyin
 - **Result:** **PASSED (0 errors, 0 warnings)**
 - **Diagnostics Output:**
   ```text
-  Loading svelte-check in workspace: c:\Users\Kurados\.gemini\antigravity\scratch\noteflow
+  Loading svelte-check in workspace: c:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow
   Getting Svelte diagnostics...
   svelte-check found 0 errors and 0 warnings
   ```
@@ -68,7 +68,7 @@ All checks were executed against the pristine baseline repository before applyin
 - **Command:** `npm run build`
 - **Result:** **PASSED (Built in 13.62s + 28.93s, wrote site to `build/`)**
 - **Critical Path Environment Note:**
-  `C:\Users\Kurados\.gemini\antigravity\scratch` is an NTFS directory junction pointing to `D:\Antigravity\scratch`. When executing Vite/Rolldown through the junction path `C:\...`, Rolldown's module path normalization detects an external path mismatch (`D:/...` vs `C:/...`). Running the build from the canonical physical path `D:\Antigravity\scratch\noteflow` completely avoids this Windows filesystem junction issue and finishes with 0 errors.
+  `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch` is an NTFS directory junction pointing to `D:\Antigravity\scratch`. When executing Vite/Rolldown through the junction path `C:\...`, Rolldown's module path normalization detects an external path mismatch (`D:/...` vs `C:/...`). Running the build from the canonical physical path `D:\Antigravity\scratch\noteflow` completely avoids this Windows filesystem junction issue and finishes with 0 errors.
 
 ---
 

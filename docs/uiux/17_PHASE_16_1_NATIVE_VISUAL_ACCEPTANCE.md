@@ -7,7 +7,7 @@
 
 ## 1. Build Identity & Baseline Preservation
 
-- **Repository:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`
+- **Repository:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`
 - **Branch:** `feature/ui-refined-package`
 - **HEAD:** `312979fd8955d09f1504673d0484158b9907b9b4` (`feat(uiux): complete Phase 2.3 UI polish, custom ConfirmModal, and interaction consistency`)
 - **Runtime Tested:** Real native Tauri desktop binary (`notebox.exe`, `Notebox 0.1.0`, WebView2 host with `window.__TAURI_INTERNALS__ === true` and live SQLite IPC via `npm run tauri dev` + `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"`). Zero mocked IPC or standalone browser screenshots used.
@@ -27,7 +27,7 @@ Live native CDP inspection of `Toolbar.svelte` with all 3 panels open revealed g
   - **`800×600`** (`editorPanelWidth: 320px`, `toolbar clientWidth: 318px`, `overflowPx: 343px`): **All 5 right-side utility actions** were clipped off the right edge (`clippedRightPx: +215px` to `+343px`, `visibleFully: false`).
 
 ### Minimal Fix Applied
-Updated [`src/lib/components/layout/Toolbar.svelte`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/Toolbar.svelte) and added regression test `CORR-11` in [`src/lib/utils/fidelity-corrections.test.ts`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/utils/fidelity-corrections.test.ts):
+Updated [`src/lib/components/layout/Toolbar.svelte`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/Toolbar.svelte) and added regression test `CORR-11` in [`src/lib/utils/fidelity-corrections.test.ts`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/utils/fidelity-corrections.test.ts):
 - Removed `overflow-x-auto no-scrollbar` from the outer bar so the **Right Utility Tools** (`Toggle Word Wrap`, `Find and Replace`, `Pin Note`, `Lock Note`, `Share and Export Note`) stay **pinned (`shrink-0 pl-1 border-l`)** at the right edge of the toolbar at all window widths.
 - Wrapped the left formatting tools in an independent `flex-1 min-w-0` scrollable container with conditional `ChevronLeft` / `ChevronRight` scroll buttons (`ResizeObserver` overflow detection matching `TabBar.svelte`), `onwheel` horizontal scrolling, and instant `onfocusin` `scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' })` for keyboard Tab navigation.
 
@@ -92,35 +92,35 @@ Updated [`src/lib/components/layout/Toolbar.svelte`](file:///C:/Users/Kurados/.g
 
 | Filename | Theme | Viewport | Size (bytes) | Verified Elements |
 |---|---|---|---:|---|
-| [workspace_warm-paper_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 65,958 | Full 3-panel workspace, contrast, pinned right toolbar |
-| [workspace_midnight_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_midnight_1200x800.png) | `midnight` | `1200×800` | 65,696 | Full 3-panel dark palette, selection & editor legibility |
-| [workspace_forest_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_forest_1200x800.png) | `forest` | `1200×800` | 65,263 | Full 3-panel dark green palette, contrast, toolbar |
-| [workspace_ocean_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_ocean_1200x800.png) | `ocean` | `1200×800` | 66,209 | Full 3-panel light blue palette, contrast, toolbar |
-| [workspace_lavender_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_lavender_1200x800.png) | `lavender` | `1200×800` | 65,892 | Full 3-panel light lavender palette, contrast, toolbar |
-| [workspace_sunset_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_sunset_1200x800.png) | `sunset` | `1200×800` | 65,672 | Full 3-panel dark sunset palette, contrast, toolbar |
-| [toolbar_lavender_1024x768.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/toolbar_lavender_1024x768.png) | `lavender` | `1024×768` | 63,664 | 3 panels visible, left overflow chevron `>` + all 5 right actions pinned |
-| [toolbar_lavender_800x600.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/toolbar_lavender_800x600.png) | `lavender` | `800×600` | 55,832 | Min width 3 panels (`200+256+320`), tab chevron, left toolbar `>` + all 5 right actions pinned |
-| [settings-appearance_warm-paper_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-appearance_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 130,272 | `896px` Settings modal, 3×2 theme grid, active checkmark |
-| [settings-shortcuts_forest_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-shortcuts_forest_1200x800.png) | `forest` | `1200×800` | 141,863 | `896px` Shortcuts catalog, 21 compact separated rows, keycap badges |
-| [settings-short-window_midnight_800x500.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-short-window_midnight_800x500.png) | `midnight` | `800×500` | 66,039 | `768×468` Settings surface with 16px margin on all 4 sides, internal scroll (`scrollTop: 120`) |
-| [theme-picker_ocean_800x500.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/theme-picker_ocean_800x500.png) | `ocean` | `800×500` | 63,060 | 6-palette Theme Picker popover bounded inside short viewport |
-| [context-menu_sunset_1024x768.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/context-menu_sunset_1024x768.png) | `sunset` | `1024×768` | 66,197 | Note context menu clamped inside 8px bottom viewport inset (`bottom: 760`) |
-| [empty-search_lavender_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/empty-search_lavender_1200x800.png) | `lavender` | `1200×800` | 59,871 | Search empty state centered with visible `New Note` CTA |
-| [recently-deleted_warm-paper_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/recently-deleted_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 68,352 | Populated Recently Deleted (2 user notes preserved), `Delete All`, Restore/Delete buttons |
-| [confirm-modal-destructive_midnight_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/confirm-modal-destructive_midnight_1200x800.png) | `midnight` | `1200×800` | 121,689 | `role="alertdialog"`, initial focus on `Cancel`, warning icon & styling |
-| [confirm-modal-nondestructive_ocean_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/confirm-modal-nondestructive_ocean_1200x800.png) | `ocean` | `1200×800` | 113,523 | `role="dialog"`, initial focus on primary action `Apply` |
-| [focus-controls_forest_1200x800.png](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/focus-controls_forest_1200x800.png) | `forest` | `1200×800` | 65,755 | Keyboard `:focus-visible` theme focus ring (`rgb(16, 185, 129)`) on `[role="tab"]` |
+| [workspace_warm-paper_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 65,958 | Full 3-panel workspace, contrast, pinned right toolbar |
+| [workspace_midnight_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_midnight_1200x800.png) | `midnight` | `1200×800` | 65,696 | Full 3-panel dark palette, selection & editor legibility |
+| [workspace_forest_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_forest_1200x800.png) | `forest` | `1200×800` | 65,263 | Full 3-panel dark green palette, contrast, toolbar |
+| [workspace_ocean_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_ocean_1200x800.png) | `ocean` | `1200×800` | 66,209 | Full 3-panel light blue palette, contrast, toolbar |
+| [workspace_lavender_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_lavender_1200x800.png) | `lavender` | `1200×800` | 65,892 | Full 3-panel light lavender palette, contrast, toolbar |
+| [workspace_sunset_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/workspace_sunset_1200x800.png) | `sunset` | `1200×800` | 65,672 | Full 3-panel dark sunset palette, contrast, toolbar |
+| [toolbar_lavender_1024x768.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/toolbar_lavender_1024x768.png) | `lavender` | `1024×768` | 63,664 | 3 panels visible, left overflow chevron `>` + all 5 right actions pinned |
+| [toolbar_lavender_800x600.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/toolbar_lavender_800x600.png) | `lavender` | `800×600` | 55,832 | Min width 3 panels (`200+256+320`), tab chevron, left toolbar `>` + all 5 right actions pinned |
+| [settings-appearance_warm-paper_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-appearance_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 130,272 | `896px` Settings modal, 3×2 theme grid, active checkmark |
+| [settings-shortcuts_forest_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-shortcuts_forest_1200x800.png) | `forest` | `1200×800` | 141,863 | `896px` Shortcuts catalog, 21 compact separated rows, keycap badges |
+| [settings-short-window_midnight_800x500.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/settings-short-window_midnight_800x500.png) | `midnight` | `800×500` | 66,039 | `768×468` Settings surface with 16px margin on all 4 sides, internal scroll (`scrollTop: 120`) |
+| [theme-picker_ocean_800x500.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/theme-picker_ocean_800x500.png) | `ocean` | `800×500` | 63,060 | 6-palette Theme Picker popover bounded inside short viewport |
+| [context-menu_sunset_1024x768.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/context-menu_sunset_1024x768.png) | `sunset` | `1024×768` | 66,197 | Note context menu clamped inside 8px bottom viewport inset (`bottom: 760`) |
+| [empty-search_lavender_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/empty-search_lavender_1200x800.png) | `lavender` | `1200×800` | 59,871 | Search empty state centered with visible `New Note` CTA |
+| [recently-deleted_warm-paper_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/recently-deleted_warm-paper_1200x800.png) | `warm-paper` | `1200×800` | 68,352 | Populated Recently Deleted (2 user notes preserved), `Delete All`, Restore/Delete buttons |
+| [confirm-modal-destructive_midnight_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/confirm-modal-destructive_midnight_1200x800.png) | `midnight` | `1200×800` | 121,689 | `role="alertdialog"`, initial focus on `Cancel`, warning icon & styling |
+| [confirm-modal-nondestructive_ocean_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/confirm-modal-nondestructive_ocean_1200x800.png) | `ocean` | `1200×800` | 113,523 | `role="dialog"`, initial focus on primary action `Apply` |
+| [focus-controls_forest_1200x800.png](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/phase-16-1-evidence/focus-controls_forest_1200x800.png) | `forest` | `1200×800` | 65,755 | Keyboard `:focus-visible` theme focus ring (`rgb(16, 185, 129)`) on `[role="tab"]` |
 
 ---
 
 ## 6. Files Modified in Phase 16.1 Continuation
 
-- [`src/lib/components/layout/Toolbar.svelte`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/Toolbar.svelte) — Pinned right utility group outside scrollable left formatting strip; added overflow chevrons, wheel scroll, `ResizeObserver`, and instant focus scroll-into-view.
-- [`src/lib/components/layout/TitleBar.svelte`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/TitleBar.svelte) — Added `<svelte:window onkeydown>` `Escape` dismissal and trigger focus restoration for Theme Picker.
-- [`src/lib/components/layout/NoteList.svelte`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/NoteList.svelte) — Added `<svelte:window onkeydown>` `Escape` dismissal for note context menu.
-- [`src/app.css`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/app.css) — Added `max-width: min(896px, calc(100vw - 32px));` to `.settings-dialog-surface`.
-- [`src/lib/utils/fidelity-corrections.test.ts`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/src/lib/utils/fidelity-corrections.test.ts) — Added regression tests `CORR-11` and `CORR-12`.
-- [`docs/uiux/17_PHASE_16_1_NATIVE_VISUAL_ACCEPTANCE.md`](file:///C:/Users/Kurados/.gemini/antigravity/scratch/noteflow/docs/uiux/17_PHASE_16_1_NATIVE_VISUAL_ACCEPTANCE.md) & `docs/uiux/phase-16-1-evidence/*.png` (18 files).
+- [`src/lib/components/layout/Toolbar.svelte`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/Toolbar.svelte) — Pinned right utility group outside scrollable left formatting strip; added overflow chevrons, wheel scroll, `ResizeObserver`, and instant focus scroll-into-view.
+- [`src/lib/components/layout/TitleBar.svelte`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/TitleBar.svelte) — Added `<svelte:window onkeydown>` `Escape` dismissal and trigger focus restoration for Theme Picker.
+- [`src/lib/components/layout/NoteList.svelte`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/components/layout/NoteList.svelte) — Added `<svelte:window onkeydown>` `Escape` dismissal for note context menu.
+- [`src/app.css`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/app.css) — Added `max-width: min(896px, calc(100vw - 32px));` to `.settings-dialog-surface`.
+- [`src/lib/utils/fidelity-corrections.test.ts`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/src/lib/utils/fidelity-corrections.test.ts) — Added regression tests `CORR-11` and `CORR-12`.
+- [`docs/uiux/17_PHASE_16_1_NATIVE_VISUAL_ACCEPTANCE.md`](file:///C:/Users/[LOCAL_USER]/.gemini/antigravity/scratch/noteflow/docs/uiux/17_PHASE_16_1_NATIVE_VISUAL_ACCEPTANCE.md) & `docs/uiux/phase-16-1-evidence/*.png` (18 files).
 
 ---
 

@@ -1,10 +1,10 @@
 # Notebox Phase 2 — Stage C Native Windows WebView2 QA Report
 
 **Environment & Isolation Proof**
-- **Repo / Binary:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow` (`src-tauri/target/debug/notebox.exe`, built `2026-12-07 13:55:31` for full matrix; rechecked `2026-12-07 14:17:33` / `build/index.html 14:17:03` post-#106 for `FindReplace` & narrow `TabBar`)
+- **Repo / Binary:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow` (`src-tauri/target/debug/notebox.exe`, built `2026-12-07 13:55:31` for full matrix; rechecked `2026-12-07 14:17:33` / `build/index.html 14:17:03` post-#106 for `FindReplace` & narrow `TabBar`)
 - **Runtime:** Native Windows WebView2 (`http://tauri.localhost/`, `Edg/158.0.0.0`) over CDP `127.0.0.1:9230`
-- **Mandatory First Assertion:** `Boolean(window.__TAURI_INTERNALS__) === true`, `get_vault_path()` === `C:\Users\Kurados\.gemini\antigravity\brain\30092080-28da-4cf2-be50-f1812503a42a\scratch\stage-c-isolated-vault`
-- **Safety:** Zero source edits (`src/`, `src-tauri/`, `tests/` read-only); `C:\Users\Kurados\Documents\Notebox` untouched; all spawned `notebox.exe` and Vite processes stopped (`Get-Process notebox` empty).
+- **Mandatory First Assertion:** `Boolean(window.__TAURI_INTERNALS__) === true`, `get_vault_path()` === `C:\Users\[LOCAL_USER]\.gemini\antigravity\brain\[SESSION_ID]\scratch\stage-c-isolated-vault`
+- **Safety:** Zero source edits (`src/`, `src-tauri/`, `tests/` read-only); `C:\Users\[LOCAL_USER]\Documents\Notebox` untouched; all spawned `notebox.exe` and Vite processes stopped (`Get-Process notebox` empty).
 
 ---
 
@@ -21,7 +21,7 @@
 | **FindReplace Bar (`800x500`)** | `3` rows, `121px` height | Tightened to **`2` rows, `69px` height** (`offsetHeight: 69px`, `clientHeight: 68px` at `800x500` in both `forest` & `lavender`, `800x600`, `1024x768`; `37px` / `1` row at `1200x800` & `800x600_collapsed`); meets `<= 2` rows AND `<= 76px` | **PASS** |
 | **6 Themes + Legacy `'light'`** | 6 themes switched cleanly | All 6 themes (`warm-paper`, `midnight`, `forest`, `ocean`, `lavender`, `sunset`) verified at `1200x800` (`0` overflow); cold start w/ `"theme": "light"` under Windows dark mode (`AppsUseLightTheme=0`, `mmDark=true`) resolves to `lavender` | **PASS** |
 | **3 Interface Densities** | Compact/Comfortable/Spacious produced identical `32px` / `10px 12px` DOM | `data-density` switches nav rows `28 / 32 / 36px`, card padding `7px 10px / 10px 12px / 13px 14px`, card gap `6 / 8 / 10px`, tab height `24 / 28 / 30px`; `0` horizontal overflow | **PASS** |
-| **Settings `fontSize` Live Update** | `.ProseMirror` stayed `15px` when `fontSize` set to `21` | `15px -> 21px` updates computed `.ProseMirror` `fontSize` to `21px` immediately; 6 Settings tabs fit `800x500`; `0` hardcoded `Kurados`; `Connected & Verified`, `Total Notes 12` | **PASS** |
+| **Settings `fontSize` Live Update** | `.ProseMirror` stayed `15px` when `fontSize` set to `21` | `15px -> 21px` updates computed `.ProseMirror` `fontSize` to `21px` immediately; 6 Settings tabs fit `800x500`; `0` hardcoded `[LOCAL_USER]`; `Connected & Verified`, `Total Notes 12` | **PASS** |
 | **Recently Deleted & Undo Toast** | `Pin`/`Lock` missing; no Undo toast | `Move to Trash` shows `7s` `Undo` toast (survives theme switch, guards double-click, auto-expires at `7.9s`, restores ID/folder/tags/tab); trashed tab shows `Pin`/`Lock` + Read-Only banner + `Restore` | **PASS** |
 | **Lock Security (`session.json`)** | — | Locking open `Secret Note` closes tab immediately; `0` plaintext chars in `session.json` after flush (`hadPlaintextBeforeLock: true -> false`); `PasswordModal` unlock reopens plaintext | **PASS** |
 | **ExportModal & FindReplace Enter** | `Escape` did not close `ExportModal` | `Escape` closes `ExportModal` immediately; HTML export escapes `<title>Export A &amp; B &lt;i&gt;Test&lt;/i&gt;</title>`; `FindReplace` `3× Enter` keeps `findInput` focus (`1 of 6`..`4 of 6`), `0` body edits | **PASS** |
@@ -95,7 +95,7 @@ Across all 6 themes × 3 densities (`18` combinations verified in `results_BC.js
 5. **Settings (`fontSize`, `800x500` 6-Tab Fit, `Storage` Accuracy):**
    - Changing `Editor > Font Size` from `15` to `21` updated computed `.ProseMirror` `fontSize` from `"15px"` to `"21px"` immediately.
    - All 6 Settings tabs (`General`, `Appearance`, `Editor`, `Storage`, `Shortcuts`, `About`) fit within `800x500` (`fitsAll: true`).
-   - Stripping the dynamic vault directory path confirmed `0` hardcoded `Kurados` strings (`anyHardcodedKurados: false`); `Storage` displayed `Connected & Verified`, `Total Notes 12`, `Tags Indexed 4`, `Folders 3` (matching live vault IPC count `12`).
+   - Stripping the dynamic vault directory path confirmed `0` hardcoded `[LOCAL_USER]` strings (`anyHardcoded[LOCAL_USER]: false`); `Storage` displayed `Connected & Verified`, `Total Notes 12`, `Tags Indexed 4`, `Folders 3` (matching live vault IPC count `12`).
 6. **`FindReplace` Keyboard Navigation:** Pressing `Ctrl+F`, typing `"needle"`, and pressing `Enter` `3×` preserved `document.activeElement === findInput` on all 4 checks (`"1 of 6"`, `"2 of 6"`, `"3 of 6"`, `"4 of 6"`) with `0` edits to `.ProseMirror` (`zeroBodyEdits: true`).
 7. **`ExportModal` Escape & HTML Escaping:** Pressing `Escape` immediately after opening `ExportModal` closed it (`exportClosedOnEsc: true`). Exporting `"Export A & B <i>Test</i>"` as HTML produced `<title>Export A &amp; B &lt;i&gt;Test&lt;/i&gt;</title>`.
 8. **Full Process Restart Persistence:**

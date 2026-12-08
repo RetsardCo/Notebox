@@ -1,7 +1,7 @@
 # Notebox Phase 2 Stage 0 — Workspace Baseline Audit (A1–A5)
 
 **Auditor:** Agent 1 — Workspace Auditor (`p2-workspace-auditor`)  
-**Repository:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`  
+**Repository:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`\
 **Branch / HEAD:** `feature/ui-refined-package` @ `7d45cdc7` (post-Phase 1 baseline; read-only audit)  
 **Stack:** Svelte 5 + TypeScript + Tailwind CSS v4 + Tauri v2 + TipTap  
 **Audit Date:** 2026-12-07  
@@ -458,7 +458,7 @@ The following items were observed during workspace file inspection or documented
   - `opacity-40/60/75/90` text dimming (`NoteList.svelte:217, 222, 309`, `TitleBar.svelte:224, 247`), 4-tier text hierarchy inversions, `--bg-card-hover` / `--border-card-active` / `--scrollbar-thumb` calibration, and `PALETTES` hex sync (`TitleBar.svelte:243, 259`).
 - **Phase 4 (Settings, Feedback & Workflows — Agents 3 & 4):**
   - Silent `catch` blocks across `appState.svelte.ts`, `Sidebar.svelte`, `Editor.svelte`, `TitleBar.svelte`, and lack of toast / soft-delete Undo UI (`AUD-13`).
-  - `SettingsModal` (`density`, reactive `fontSize` in `Editor.svelte:313` + `app.css:934`, `startupView` `loadNotes()` ordering in `appState.svelte.ts:170`, `vaultPath` developer fallback `Kurados`, `Ctrl+,` shortcut).
+  - `SettingsModal` (`density`, reactive `fontSize` in `Editor.svelte:313` + `app.css:934`, `startupView` `loadNotes()` ordering in `appState.svelte.ts:170`, `vaultPath` developer fallback `[LOCAL_USER]`, `Ctrl+,` shortcut).
   - `PasswordModal` open-tab redaction on `lockNote()`, `ExportModal` HTML escaping/error feedback, and `ConfirmModal` FIFO queue focus theft.
 - **Phase 5 (Global A11y & Focus Architecture):**
   - Global `@layer base` `:focus-visible` rule (`app.css:1015-1022` currently omits `TitleBar`, `ThemePicker`, `FindReplace` inputs, context menus, `#sidebar-search-input`, `Toolbar` `<select>`, and `[role="button"]` cards/folders).

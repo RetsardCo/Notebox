@@ -209,7 +209,7 @@ Where `const confirm = (opts) => appState.confirm(opts)` bridges directly into t
 > notebox@0.1.0 check
 > svelte-kit sync && svelte-check --tsconfig ./tsconfig.json
 
-Loading svelte-check in workspace: C:\Users\Kurados\.gemini\antigravity\scratch\noteflow
+Loading svelte-check in workspace: C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow
 Getting Svelte diagnostics...
 
 svelte-check found 0 errors and 0 warnings

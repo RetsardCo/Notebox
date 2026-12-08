@@ -2,7 +2,7 @@
 
 **Repository:** `RetsardCo/Notebox` (`noteflow`)
 **Branch:** `feature/ui-refined-package` (Phase 2.1 + 2.2 working tree atop `792cc59`)
-**Design Scope & Approval Status:** Approved architectural target and transactional migration design (**NOT yet authorized for implementation** — zero changes to default vault paths, installer configs, dependencies, or live vault `C:\Users\Kurados\Documents\Notebox`).
+**Design Scope & Approval Status:** Approved architectural target and transactional migration design (**NOT yet authorized for implementation** — zero changes to default vault paths, installer configs, dependencies, or live vault `C:\Users\[LOCAL_USER]\Documents\Notebox`).
 **Verified Toolchain (`Cargo.lock`, `package.json`):** Tauri `2.12.5`, `tauri-utils 2.10.2`, `tauri-plugin-opener 2.7.2`, `rusqlite 0.33.0` (`libsqlite3-sys 0.31.0`, bundled SQLite `3.48.0`), `dirs 6.0.0`, `sha2 0.10.9`, `aes-gcm 0.10.3`, `walkdir 2.5.0`, Svelte `5.56.3`, Tailwind `4.3.3`.
 
 ---

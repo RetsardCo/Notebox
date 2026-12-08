@@ -1,9 +1,9 @@
 # Notebox Phase 2 — Native Windows WebView2 Baseline Notes & DOM Measurements
 
 **Environment & Verification Gate**
-- **Repo / Commit:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow` (`feature/ui-refined-package`, HEAD `7d45cdc7c916f17f5996232f1d3dcbb30ddfc`)
+- **Repo / Commit:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow` (`feature/ui-refined-package`, HEAD `7d45cdc7c916f17f5996232f1d3dcbb30ddfc`)
 - **Runtime:** Native `notebox.exe` (`src-tauri/target/debug/notebox.exe`) connected to Vite dev server (`http://localhost:1420/`) over Windows WebView2 CDP (`http://127.0.0.1:9229`)
-- **Native Proof:** `Boolean(window.__TAURI_INTERNALS__) === true`, `userAgent` `Edg/158.0.0.0` (WebView2), real SQLite vault (`C:\Users\Kurados\Documents\Notebox`, 3 active notes, 3 folders, 1 tag, 5 trash notes)
+- **Native Proof:** `Boolean(window.__TAURI_INTERNALS__) === true`, `userAgent` `Edg/158.0.0.0` (WebView2), real SQLite vault (`C:\Users\[LOCAL_USER]\Documents\Notebox`, 3 active notes, 3 folders, 1 tag, 5 trash notes)
 - **Data Safety:** Zero user notes/folders/tags modified or deleted; initial session (`theme: "forest"`, `fontSize: 15`, `sidebarWidth: 223`, `noteListWidth: 289`, 3 open tabs, `active_tab_id: "tab-1795677642970-usks"`) restored cleanly.
 
 ---
@@ -90,7 +90,7 @@ All 6 themes switched cleanly via `data-theme` on `<html>`:
   - At `15px`: `appState.fontSize: 15`, `.ProseMirror` computed `fontSize: "15px"`, `--editor-font-size: ""`.
   - At `21px`: `appState.fontSize: 21`, yet `.ProseMirror` computed `fontSize` remained **`"15px"`** and `--editor-font-size` remained **`""`** (Live Typography Specimen updated, live Editor document did NOT respond).
   - Restored to `15px`.
-- **`Storage` (`1200x800`):** `appState.vaultPath === "C:\\Users\\Kurados\\Documents\\Notebox"`, renders `Total Notes: 3`, `Tags Indexed: 1`, `Folders: 3`.
+- **`Storage` (`1200x800`):** `appState.vaultPath === "C:\\Users\\[LOCAL_USER]\\Documents\\Notebox"`, renders `Total Notes: 3`, `Tags Indexed: 1`, `Folders: 3`.
 - **`Shortcuts` (`800x500`):** Dialog fits viewport (`800×500`), `<main>` scrolls cleanly (`mainScrollHeight: 778 > mainClientHeight: 413`).
 
 ### 3.7 Modals (`ExportModal` & `PasswordModal` at `1200x800`)

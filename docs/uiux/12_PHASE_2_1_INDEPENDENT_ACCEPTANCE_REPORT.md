@@ -3,7 +3,7 @@
 
 - **Project:** Notebox (Svelte 5 + TypeScript + Tauri v2 + Tailwind CSS v4)
 - **Branch:** `feature/ui-refined-package`
-- **Workspace:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`
+- **Workspace:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`
 - **Verification Authority:** Phase 2.1 Independent Acceptance Protocol (Strictly Read-Only, Zero Source Mutations)
 - **Date:** November 2026
 - **Auditor:** Senior Independent QA & Verification Architect

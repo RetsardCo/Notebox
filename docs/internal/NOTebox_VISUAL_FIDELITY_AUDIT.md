@@ -3,7 +3,7 @@
 
 - **Date:** November 2026
 - **Auditor Role:** Senior UI/UX Engineer, Frontend Architect, and Visual QA Specialist
-- **Workspace:** `C:\Users\Kurados\.gemini\antigravity\scratch\noteflow`
+- **Workspace:** `C:\Users\[LOCAL_USER]\.gemini\antigravity\scratch\noteflow`
 - **Active Branch:** `feature/ui-refined-package`
 - **Design Authority:** `Notebox_UIUX_Implementation_Kit` (`00_README.md` – `10_REPOSITORY_AUDIT_AND_FILE_MAP.md`, `Notebox_UIUX_Implementation_Guide.pdf`, and visual reference suite)
 - **Status:** Complete Audit — Diagnostic Phase Only (Zero Source Mutations)
@@ -33,7 +33,7 @@ While the branch successfully implements key architectural milestones (three-isl
 The approved UI/UX design package and existing repository deliverables were cataloged and segregated into authoritative design targets versus legacy/pre-redesign references:
 
 ### A. Authoritative Target Specifications & Diagrams
-1. **`target_main_ui.png`** (`C:\Users\Kurados\Downloads\Notebox_UIUX_Implementation_Kit\visual_references\target_main_ui.png`): Generated visual target defining three floating island panels, 10px outer and inter-panel gutters, 16px panel radii, 12px card radii, top-left anchored editor canvas, active tab styling, and floating status capsule.
+1. **`target_main_ui.png`** (`C:\Users\[LOCAL_USER]\Downloads\Notebox_UIUX_Implementation_Kit\visual_references\target_main_ui.png`): Generated visual target defining three floating island panels, 10px outer and inter-panel gutters, 16px panel radii, 12px card radii, top-left anchored editor canvas, active tab styling, and floating status capsule.
 2. **`settings_target_layout.png`**: Target diagram establishing 2-column categorized settings (left rail + right pane) with a balanced 3-column x 2-row theme card grid.
 3. **`tag_management_target.png`**: Interaction diagram establishing tag row ellipsis action menu (Edit tag name, Change color, Delete tag) and non-destructive tag deletion confirmation.
 4. **`layout_geometry.png`**: Workspace geometry diagram defining 10px outer workspace gutter, 10px splitter width, and independent scrolling bounds.
