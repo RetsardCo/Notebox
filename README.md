@@ -1,175 +1,160 @@
-# 🗒️ Notebox
+# Notebox
 
-<div align="center">
-  <p><strong>Your notes, ideas, and knowledge in one place.</strong></p>
-  <p>A super-lightweight, local-first desktop note-taking app combining the elegance of Apple Notes, the speed & instant session restore of Windows 11 Notepad, and the filesystem freedom of Obsidian.</p>
-  <p>
-    <a href="#features">Features</a> •
-    <a href="#architecture">Architecture</a> •
-    <a href="#getting-started">Getting Started</a> •
-    <a href="#keyboard-shortcuts">Shortcuts</a> •
-    <a href="#license">License</a>
-  </p>
-</div>
+Local-first desktop note-taking application for Windows 10 and Windows 11 (x64).
 
----
+Notebox combines a three-column workspace, multi-tab editing with session restore, and plain-file Markdown storage indexed locally with SQLite FTS5. Notes stay on your machine with no account, telemetry, or cloud dependency.
 
-## 💡 The Philosophy Behind Notebox
+## Screenshots
 
-Most note applications force an unfortunate compromise:
-- **Cloud/Electron note apps** (Notion, Evernote) are sluggish, consume 300MB+ RAM, and keep your data locked on external servers.
-- **Classic Notepad** is lightning fast and restores unsaved scratch tabs, but lacks formatting, folders, images, and organization.
-- **Apple Notes** has a gorgeous three-column design and smooth formatting, but is closed within Apple's proprietary ecosystem.
+### Warm Paper Workspace
+![Notebox Warm Paper workspace](docs/screenshots/workspace-warm-paper.png)
 
-**Notebox** unites all three into a single, cohesive desktop app:
-1. **Apple Notes Experience**: Signature three-column layout (Folders → Note Cards → Distraction-free Editor), rich formatting, tables, checklists, and images.
-2. **Personalization & 6 Color Palettes**: Choose between Warm Paper, Midnight, Forest, Ocean, Lavender, and Sunset.
-3. **Windows 11 Notepad Speed & Session Restore**: Tabs, auto-save without explicit save, instant session restore (reopen the app and see the exact same state, open tabs, unsaved scratchpad, and cursor positions), word wrap, find & replace, and status bar.
-4. **Obsidian Local Freedom**: All notes live on your disk as standard `.md` (Markdown) files. Zero proprietary lock-in. Full-text search with SQLite FTS5 index.
+### Midnight Theme
+![Notebox Midnight theme](docs/screenshots/workspace-midnight.png)
 
----
+### Custom UI Colors
+![Notebox Custom UI Colors panel](docs/screenshots/custom-ui-colors.png)
 
-## ✨ Features
+### Find and Replace
+![Notebox Find and Replace](docs/screenshots/find-replace.png)
 
-### 🖥️ Design & UI (Apple Notes Aesthetic & 6 Palettes)
-- **Three-Column Layout**: Left sidebar for folders & tags, middle column for note preview cards with timestamps, right column for the editor.
-- **6 Color Palettes**: Warm Paper (light), Midnight (dark), Forest (dark), Ocean (light), Lavender (light), and Sunset (dark).
-- **Generous Margins & Clean Spacing**: Built with generous whitespace and breathing room for relaxed reading and writing.
-- **Fluid Splitters**: Drag and resize columns to fit your workflow.
+## Features
 
-### ⚡ Notepad Power & Zero-Friction UX
-- **Multi-Tab Workspace**: Open multiple notes or scratchpads side-by-side. Reorder, switch (`Ctrl+Tab`), or middle-click to close.
-- **Instant Session Restore**: Close Notebox anytime—even with unsaved scratchpad notes. When reopened, all tabs, contents, cursor lines, and scroll positions are restored instantly.
-- **Continuous Background Auto-Save**: Debounced 500ms writes to disk. No "Do you want to save changes?" interruption dialogs.
-- **In-Note Find & Replace**: Press `Ctrl+H` for search, replace, and replace all.
-- **Windows 11 Status Bar**: Real-time line and column counter, word and character statistics, zoom controls (60%–200%), and word wrap toggle.
+### Workspace and Navigation
+- **Three-column layout:** Collapsible sidebar for smart views, folders, and tags; middle list with note cards and timestamps; resizable editor pane.
+- **Multi-tab editing:** Open multiple notes or unsaved scratchpad tabs at once, switch tabs from the keyboard (`Ctrl+Tab` / `Ctrl+Shift+Tab`), middle-click to close, and scroll overflowing tab strips smoothly with mouse wheel, trackpad, or navigation arrows.
+- **Session restore and auto-save:** Edits save automatically in the background. Reopening Notebox restores open tabs, unsaved scratchpads, and workspace state.
+- **Status bar:** Live word count, line/column indicator, editor zoom (`60%` to `200%`), and word-wrap toggle.
 
-### 📝 Rich WYSIWYG Markdown Editor (TipTap & GFM)
-- **Checklists / Task Lists**: Interactive checkboxes that toggle `- [ ]` and `- [x]` directly in markdown.
-- **Tables**: Insert and edit clean tabular data.
-- **Image Insertion**: Drag and drop images, paste screenshots from clipboard (`Ctrl+V`), or select from file picker. Images are saved locally in `.assets/images/{note_id}/`.
-- **Formatting Tools**: Headings (H1/H2/H3/Paragraph), Bold (`Ctrl+B`), Italic (`Ctrl+I`), Strikethrough, Text Highlighter, Code Blocks, Quotes, and Horizontal Dividers.
-- **Note Linking**: Inter-link notes using wiki-style links.
+### Editing and Formatting
+- **Rich Markdown editor (Tiptap):** Headings (H1–H3), bold, italic, underline, strikethrough, highlight, blockquotes, horizontal rules, inline code, and fenced code blocks stored as standard `.md` files.
+- **Checklists and tables:** Interactive task lists mapped to `- [ ]` / `- [x]` and editable Markdown tables.
+- **Local images:** Paste from clipboard, drag and drop, or import images via file picker. Images are stored inside the vault under `.assets/images/{note_id}/`.
+- **Find and replace:** In-note search, replace, and replace-all (`Ctrl+F` or `Ctrl+H`).
 
-### 🗂️ Organization & Security
-- **Folders**: Organize notes into hierarchical folders that map to actual directories on your filesystem.
-- **Tags**: Automatic `#tag` extraction and tag filter browser in the sidebar.
-- **Smart Folders**: Quick views for All Notes, Pinned, Checklists, and Trash.
-- **Pin Notes**: Keep your most important notes pinned at the top.
-- **Locked Notes**: Password-protect sensitive notes with AES-256 encryption.
-- **Trash & Recovery**: Soft-delete notes with instant restore or 1-click permanent purge.
-- **Export & Share**: Export any note to Markdown (`.md`), Plain Text (`.txt`), HTML (`.html`), or Print/Save to PDF (`Ctrl+P`).
+### Organization, Security, and Export
+- **Folders, tags, and smart views:** Hierarchical folders on disk, automatic `#tag` indexing with color labels, plus quick views for All Notes, Pinned, Checklists, and Recently Deleted.
+- **Full-text search:** Local SQLite FTS5 search across note titles and bodies (`Ctrl+K`).
+- **Locked notes:** Optional password protection using AES-256-GCM encryption with random 96-bit nonces.
+- **Trash and recovery:** Soft-delete notes with restore or permanent delete.
+- **Export and print:** Export individual notes to Markdown (`.md`), Plain Text (`.txt`), or HTML (`.html`), or print / save to PDF through the Windows print dialog.
 
----
+### Themes and Custom UI Colors
+- **Six built-in themes:** Warm Paper, Midnight, Forest, Ocean, Lavender, and Sunset.
+- **Custom UI Colors:** Override theme colors in Settings -> Appearance using either Simple mode (accent color with automatic adapted states) or Advanced mode (per-token hex and RGB controls for backgrounds, surface, text, border, hover, selection, and accent). Includes live preview, WCAG contrast checks with one-click contrast adjustment, and per-theme reset.
 
-## ⚡ Performance Budget
+## Installation and Distribution (Windows x64)
 
-| Metric | Target | Notebox Result |
-| :--- | :--- | :--- |
-| **Release Binary Size** | < 10 MB | **~6.1 MB** |
-| **Idle RAM Usage** | < 40 MB | **~35 MB** (via native WebView2) |
-| **Cold Startup** | < 0.8s | **~0.3s** |
-| **Full-Text Search (10,000 notes)** | < 200ms | **< 15ms** (SQLite FTS5 index) |
-| **Network & Cloud** | Offline | **100% Local-First** |
+### System Requirements
+- Windows 10 (version 1809 or later) or Windows 11, 64-bit (x64)
+- Microsoft Edge WebView2 Runtime (preinstalled on most Windows 10/11 systems; the installer downloads the runtime automatically if missing)
 
----
+### Installed Mode (NSIS Installer)
+Download `Notebox-1.0.0-win-x64-setup.exe` from the [Releases](https://github.com/RetsardCo/Notebox/releases) page and run it.
+- Installs per-user into `%LOCALAPPDATA%\Notebox\notebox.exe` without requiring administrator privileges.
+- Uninstalling removes the application binaries and shortcuts while keeping your notes vault intact.
 
-## 🛠️ Architecture & Tech Stack
+### Portable Mode (ZIP Archive)
+Download `Notebox-1.0.0-win-x64-portable.zip` and extract the entire archive to a writable folder (such as `D:\Apps\Notebox\` or a USB drive) before running `notebox.exe`.
+- Do not launch `notebox.exe` directly from inside Windows Explorer's ZIP preview; `portable.flag` must sit next to the executable.
+- Portable Mode keeps all vault data and WebView2 cache inside the extracted folder and does not read or modify an Installed Mode vault.
+- For safety, Portable Mode refuses to start inside read-only folders or protected system/installed paths.
 
-```mermaid
-flowchart TD
-    subgraph "Desktop Shell (Tauri 2 + Rust)"
-        RUST["Rust Core<br/>• File I/O (.md files)<br/>• SQLite FTS5 Index<br/>• AES-256 Encryption<br/>• Session Persistence"]
-    end
+### Verifying Downloads
+Release artifacts are unsigned and published alongside `SHA256SUMS.txt`. Verify a download in PowerShell:
 
-    subgraph "Frontend UI (Svelte 5 + Vite)"
-        SVELTE["Svelte 5 Runes<br/>• Three-Column Layout<br/>• TipTap WYSIWYG Editor<br/>• Notepad Tabs & Status Bar<br/>• 6 Color Palettes Engine"]
-    end
-
-    subgraph "Local Filesystem Vault"
-        VAULT["📁 Notebox/<br/>├── 📁 Personal/<br/>├── 📁 Work/<br/>├── 📁 .assets/images/<br/>└── 📁 .notebox/<br/>    ├── notebox.db (SQLite FTS5)<br/>    └── session.json"]
-    end
-
-    SVELTE <-->|"Tauri IPC Invoke"| RUST
-    RUST <-->|"Read / Write"| VAULT
+```powershell
+Get-FileHash .\Notebox-1.0.0-win-x64-setup.exe -Algorithm SHA256
 ```
 
-- **Shell**: Tauri 2.x
-- **Backend**: Rust 2024 (rusqlite with bundled FTS5, aes-gcm, sha2, uuid, chrono, dirs)
-- **Frontend**: Svelte 5 (with Runes: `$state`, `$derived`, `$props`), Vite 8
-- **Editor**: TipTap 3 (ProseMirror-based) + marked
-- **Styling**: Tailwind CSS 4 + 6 Color Palettes Design Tokens
-- **Icons**: Lucide Svelte
+Compare the output against the matching entry in `SHA256SUMS.txt`.
 
----
+## Data and Storage
 
-## 🚀 Getting Started
+### Installed Mode Layout
+- **Configuration pointer:** `%LOCALAPPDATA%\NoteboxData\config.json`
+- **Default vault directory:** `%LOCALAPPDATA%\NoteboxData\vault\`
+  - Note folders and `.md` files
+  - `.assets\images\` — locally stored note images
+  - `.notebox\notebox.db` — SQLite FTS5 index and metadata
+  - `.notebox\session.json` — open tabs, layout, theme, and custom UI colors
+
+Existing vaults stored in the legacy `%USERPROFILE%\Documents\Notebox\` location are detected automatically and can be moved to `%LOCALAPPDATA%\NoteboxData\vault\` using the built-in journaled migration tool with verification and rollback support.
+
+### Portable Mode Layout
+- `<portable_dir>\notebox.exe`
+- `<portable_dir>\portable.flag` — activates Portable Mode
+- `<portable_dir>\vault\` — Markdown files, `.assets\images\`, and `.notebox\`
+- `<portable_dir>\runtime-cache\` — isolated WebView2 profile and cache
+
+To back up your data in either mode, close Notebox and copy the `vault\` directory.
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+N` | New note |
+| `Ctrl+T` | New scratchpad tab |
+| `Ctrl+W` | Close active tab |
+| `Ctrl+S` | Save active note immediately |
+| `Ctrl+Shift+S` | Open export and print modal |
+| `Ctrl+P` | Print / Export modal |
+| `Ctrl+K` | Focus sidebar note search |
+| `Ctrl+F` | Open in-note Find and Replace |
+| `Ctrl+H` | Toggle in-note Find and Replace |
+| `Ctrl+,` | Open Settings |
+| `Ctrl+\` | Toggle sidebar |
+| `Ctrl+Shift+D` | Toggle light/dark theme |
+| `Ctrl+Shift+P` | Pin or unpin active note |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Apply Heading 1 / 2 / 3 |
+| `Ctrl+Shift+C` | Toggle checklist |
+| `Ctrl+Shift+K` | Insert code block |
+| `Ctrl+Shift+T` | Insert table |
+| `Ctrl+Shift+I` | Insert image |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom editor in / out / reset |
+
+## Technology Stack
+
+- **Desktop shell:** Tauri 2 (Windows WebView2)
+- **Backend:** Rust (Edition 2024), `rusqlite` with bundled SQLite FTS5, `aes-gcm`, `sha2`, `serde`
+- **Frontend:** Svelte 5 (Runes), TypeScript, Tailwind CSS v4, Vite
+- **Editor:** Tiptap 3 (ProseMirror), `marked`
+- **Icons:** Lucide (`@lucide/svelte`)
+
+## Development
 
 ### Prerequisites
-- [Node.js](https://nodejs.org/) (v20+ recommended)
-- [Rust & Cargo](https://rustup.rs/) (v1.85+)
-- WebView2 (preinstalled on Windows 10/11)
+- Node.js (v20+)
+- Rust and Cargo (v1.85+, `x86_64-pc-windows-msvc` toolchain)
+- Microsoft Edge WebView2 Runtime
 
-### Development
+### Run Locally
 
-```bash
-# Clone the repository
-git clone https://github.com/RetsardCo/notebox.git
-cd notebox
-
-# Install frontend dependencies
+```powershell
+git clone https://github.com/RetsardCo/Notebox.git
+cd Notebox
 npm install
-
-# Run in desktop development mode (with Hot Module Replacement)
 npm run tauri dev
 ```
 
-### Running Tests
+### Verification and Tests
 
-```bash
-# Run Rust unit and integration tests (Crypto, SQLite FTS5, Session State, Migration)
-cd src-tauri
-cargo test
-
-# Run frontend tests (Markdown converter, bi-directional serialization)
-cd ..
-npm run test
-```
-
-### Production Build
-
-```bash
-# Build the optimized executable
+```powershell
+npm run check
+npm test
 npm run build
-cd src-tauri
-cargo build --release
+cargo test --manifest-path src-tauri/Cargo.toml --jobs 2
 ```
-The optimized single executable will be located at `src-tauri/target/release/notebox.exe`.
 
----
+### Release Packaging
 
-## ⌨️ Keyboard Shortcuts
+Build the synchronized NSIS installer, portable ZIP archive, and `SHA256SUMS.txt` into `dist/release/<version>/`:
 
-| Shortcut | Description |
-| :--- | :--- |
-| `Ctrl + N` | Create New Note |
-| `Ctrl + T` | New Scratchpad Tab |
-| `Ctrl + W` | Close Active Tab |
-| `Ctrl + S` | Force Save Note |
-| `Ctrl + F` | Search Notes List |
-| `Ctrl + H` | Find & Replace in Editor |
-| `Ctrl + B` | Bold Text |
-| `Ctrl + I` | Italic Text |
-| `Ctrl + Shift + D` | Toggle Dark Mode |
-| `Ctrl + Tab` | Switch to Next Tab |
-| `Ctrl + Shift + Tab` | Switch to Previous Tab |
-| `Ctrl + =` / `Ctrl + +` | Zoom In (Editor) |
-| `Ctrl + -` | Zoom Out (Editor) |
-| `Ctrl + 0` | Reset Zoom to 100% |
-| `Ctrl + P` | Print / Save as PDF |
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1
+```
 
----
+## License
 
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](LICENSE). Third-party component licenses and notices are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
