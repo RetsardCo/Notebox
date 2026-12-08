@@ -338,7 +338,7 @@ Notebox helps you capture thoughts quickly, keep them organized, and turn ideas 
 4. **Obsidian-Style Freedom**
    - All notes are plain **Markdown (.md)** files inside your vault folder.
    - You can open, edit, sync, or git-commit your notes anytime using any tool.
-   - Link notes together using `[[Note Title]]` wiki-links!
+   - Search across note titles and content locally with SQLite FTS5 (**Ctrl+K**).
 
 ---
 

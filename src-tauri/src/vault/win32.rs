@@ -13,6 +13,20 @@ const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
 const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 #[cfg(windows)]
 const MB_OK_ICONERROR: u32 = 0x0000_0010;
+#[cfg(windows)]
+const HKEY_CURRENT_USER: isize = -2147483647;
+#[cfg(windows)]
+const HKEY_LOCAL_MACHINE: isize = -2147483646;
+#[cfg(windows)]
+const KEY_READ: u32 = 0x0002_0019;
+#[cfg(windows)]
+const REG_SZ: u32 = 1;
+#[cfg(windows)]
+const REG_EXPAND_SZ: u32 = 2;
+#[cfg(windows)]
+const ERROR_SUCCESS: i32 = 0;
+
+pub const WEBVIEW2_DOWNLOAD_URL: &str = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/";
 
 #[cfg(windows)]
 unsafe extern "system" {
@@ -39,6 +53,29 @@ unsafe extern "system" {
         lp_caption: *const u16,
         u_type: u32,
     ) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegOpenKeyExW(
+        h_key: isize,
+        lp_sub_key: *const u16,
+        ul_options: u32,
+        sam_desired: u32,
+        phk_result: *mut isize,
+    ) -> i32;
+
+    fn RegQueryValueExW(
+        h_key: isize,
+        lp_value_name: *const u16,
+        lp_reserved: *mut u32,
+        lp_type: *mut u32,
+        lp_data: *mut u8,
+        lpcb_data: *mut u32,
+    ) -> i32;
+
+    fn RegCloseKey(h_key: isize) -> i32;
 }
 
 /// Replaces `dst` atomically with `src` using `MoveFileExW` (write-through) on Windows
@@ -277,5 +314,140 @@ pub fn show_native_error_dialog(title: &str, message: &str) {
     #[cfg(not(windows))]
     {
         eprintln!("[notebox] {}: {}", title, message);
+    }
+}
+
+/// Normalizes a WebView2 EdgeUpdate `pv` registry string, rejecting empty or `0.0.0.0` sentinel values.
+pub fn parse_webview2_version(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim().trim_end_matches('\0').trim();
+    if trimmed.is_empty() || trimmed == "0.0.0.0" {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+#[cfg(windows)]
+fn read_registry_sz(root: isize, subkey: &str, value_name: &str) -> Option<String> {
+    let subkey_w: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let value_w: Vec<u16> = value_name.encode_utf16().chain(Some(0)).collect();
+    let mut hkey: isize = 0;
+    let open_status =
+        unsafe { RegOpenKeyExW(root, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if open_status != ERROR_SUCCESS || hkey == 0 {
+        return None;
+    }
+
+    let mut reg_type: u32 = 0;
+    let mut byte_len: u32 = 0;
+    let size_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut reg_type,
+            std::ptr::null_mut(),
+            &mut byte_len,
+        )
+    };
+    if size_status != ERROR_SUCCESS
+        || byte_len == 0
+        || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ)
+    {
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        return None;
+    }
+
+    let word_len = (byte_len as usize).div_ceil(2);
+    let mut buf = vec![0u16; word_len];
+    let mut read_bytes = (buf.len() * 2) as u32;
+    let read_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_w.as_ptr(),
+            std::ptr::null_mut(),
+            &mut reg_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut read_bytes,
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if read_status != ERROR_SUCCESS {
+        return None;
+    }
+
+    let actual_words = ((read_bytes as usize) / 2).min(buf.len());
+    let decoded = String::from_utf16_lossy(&buf[..actual_words]);
+    Some(decoded.trim_end_matches('\0').to_string())
+}
+
+/// Checks standard system and per-user Microsoft Edge WebView2 Runtime registration keys.
+pub fn detect_webview2_runtime_version() -> Option<String> {
+    #[cfg(windows)]
+    {
+        const WV2_CLIENT_GUID: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        let candidates = [
+            (
+                HKEY_LOCAL_MACHINE,
+                format!("SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{}", WV2_CLIENT_GUID),
+            ),
+            (
+                HKEY_LOCAL_MACHINE,
+                format!("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{}", WV2_CLIENT_GUID),
+            ),
+            (
+                HKEY_CURRENT_USER,
+                format!("SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{}", WV2_CLIENT_GUID),
+            ),
+        ];
+        for (root, subkey) in candidates {
+            if let Some(ver) = parse_webview2_version(read_registry_sz(root, &subkey, "pv").as_deref())
+            {
+                return Some(ver);
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        Some("non-windows".to_string())
+    }
+}
+
+/// Formats a clear user-facing error message when Microsoft Edge WebView2 Runtime is missing.
+pub fn format_missing_webview2_message(is_portable: bool) -> String {
+    let mode_hint = if is_portable {
+        "Portable Notebox stores its notes locally next to notebox.exe, but still relies on the system Microsoft Edge WebView2 Runtime to render its window."
+    } else {
+        "Notebox requires the system Microsoft Edge WebView2 Runtime to render its window."
+    };
+    format!(
+        "Microsoft Edge WebView2 Runtime (x64) is missing or incomplete on this Windows PC.\n\n{}\n\nPlease install the Evergreen Standalone / Bootstrapper WebView2 Runtime from Microsoft:\n{}\n\nThen launch Notebox again.",
+        mode_hint, WEBVIEW2_DOWNLOAD_URL
+    )
+}
+
+/// Formats fatal Tauri/WebView2 startup failures into an actionable native dialog message.
+pub fn format_runtime_startup_error(err: &str, is_portable: bool) -> String {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("webview2")
+        || lower.contains("edge")
+        || lower.contains("0x80070002")
+        || lower.contains("0x80070003")
+        || lower.contains("createcorewebview2")
+    {
+        format!(
+            "{}\n\nTechnical detail: {}",
+            format_missing_webview2_message(is_portable),
+            err
+        )
+    } else {
+        format!(
+            "Notebox could not start its desktop window.\n\nTechnical detail: {}\n\nIf this error persists, verify Microsoft Edge WebView2 Runtime is installed from:\n{}",
+            err, WEBVIEW2_DOWNLOAD_URL
+        )
     }
 }

@@ -263,6 +263,7 @@ fn test_stage1_appstate_locked_note_and_session_vellum_compat() {
         startup_view: "all".into(),
         confirm_tag_delete: true,
         confirm_permanent_delete: true,
+        custom_ui_colors: None,
     };
     save_session_core(&db, sess.clone()).unwrap();
     sess.theme = "sunset".into();

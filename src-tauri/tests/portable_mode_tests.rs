@@ -131,6 +131,7 @@ fn test_stage3_fresh_portable_launch_restart_persistence_and_non_ascii_spaces() 
         startup_view: "all".into(),
         confirm_tag_delete: true,
         confirm_permanent_delete: true,
+        custom_ui_colors: None,
     };
     save_session_core(&db, sess).unwrap();
 

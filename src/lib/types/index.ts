@@ -1,3 +1,12 @@
+import type { CustomUiColorsSettings } from '$lib/utils/customColors';
+export type {
+  BaseThemeId,
+  CustomColorMode,
+  CustomColorTokenKey,
+  CustomUiColorsSettings,
+  ThemeColorCustomization,
+} from '$lib/utils/customColors';
+
 export interface NoteSummary {
   id: string;
   title: string;
@@ -93,6 +102,7 @@ export interface SessionState {
   startup_view?: 'all' | 'pinned' | 'last_session';
   confirm_tag_delete?: boolean;
   confirm_permanent_delete?: boolean;
+  custom_ui_colors?: CustomUiColorsSettings | null;
 }
 
 export type VaultMode =

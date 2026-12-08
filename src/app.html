@@ -30,6 +30,23 @@
               document.documentElement.removeAttribute('data-theme-pending');
             }, 1000);
           }
+          try {
+            var rawCustom = localStorage.getItem('notebox:custom-ui-vars');
+            if (rawCustom && theme) {
+              var parsedCustom = JSON.parse(rawCustom);
+              if (parsedCustom && parsedCustom.theme === theme && parsedCustom.vars) {
+                var customBg = parsedCustom.vars['--bg-window'];
+                if (typeof customBg === 'string' && customBg) {
+                  document.documentElement.style.backgroundColor = customBg;
+                }
+                for (var k in parsedCustom.vars) {
+                  if (Object.prototype.hasOwnProperty.call(parsedCustom.vars, k) && typeof parsedCustom.vars[k] === 'string') {
+                    document.documentElement.style.setProperty(k, parsedCustom.vars[k]);
+                  }
+                }
+              }
+            }
+          } catch (_) {}
           var density = localStorage.getItem('notebox:density');
           if (density === 'compact' || density === 'comfortable' || density === 'spacious') {
             document.documentElement.setAttribute('data-density', density);

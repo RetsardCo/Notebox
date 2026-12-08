@@ -1,8 +1,10 @@
 [package]
 name = "notebox"
-version = "0.1.0"
+version = "1.0.0"
 description = "Your notes, ideas, and knowledge in one place."
-authors = ["you"]
+authors = ["RetsardCo"]
+license = "MIT"
+repository = "https://github.com/RetsardCo/Notebox"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -12,7 +14,7 @@ edition = "2024"
 # to make the lib name unique and wouldn't conflict with the bin name.
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "notebox_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

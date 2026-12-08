@@ -5,6 +5,10 @@
     computeAutoFollowScrollLeft,
     isTabFullyVisible,
   } from '$lib/utils/tabAutoFollow';
+  import {
+    createTabScrollAnimator,
+    normalizeWheelDelta,
+  } from '$lib/utils/tabSmoothScroll';
   import { Plus, X, FileText, Lock, ChevronLeft, ChevronRight } from '@lucide/svelte';
 
   let scrollContainer = $state<HTMLDivElement | null>(null);
@@ -50,6 +54,11 @@
   let programmaticTargetLeft: number | null = null;
   let isPointerDraggingScroll = false;
 
+  const scrollAnimator = createTabScrollAnimator({
+    getContainer: () => scrollContainer,
+    onFrame: checkOverflow,
+  });
+
   function getTabElement(tabId: string): HTMLElement | undefined {
     if (!scrollContainer) return undefined;
     return Array.from(scrollContainer.querySelectorAll<HTMLElement>('[data-tab-id]'))
@@ -88,24 +97,43 @@
     targetLeft: number,
     behavior: ScrollBehavior,
     targetEl?: HTMLElement,
+    onSettled?: () => void,
   ) {
     if (!scrollContainer) return;
     cancelUserScrollRestore();
     clearProgrammaticFlag();
     isProgrammaticScroll = true;
     programmaticTargetLeft = targetLeft;
-    if (targetEl) {
+
+    if (scrollContainer.clientWidth === 0 && targetEl) {
       targetEl.scrollIntoView({ behavior, block: 'nearest', inline: 'nearest' });
-    } else {
-      scrollContainer.scrollTo({ left: targetLeft, behavior });
+      programmaticClearTimer = setTimeout(
+        () => {
+          clearProgrammaticFlag();
+          checkOverflow();
+          onSettled?.();
+        },
+        behavior === 'instant' ? 50 : PROGRAMMATIC_SCROLL_TIMEOUT_MS,
+      );
+      return;
     }
-    programmaticClearTimer = setTimeout(
-      () => {
+
+    const safetyTimeoutMs = behavior === 'instant' ? 50 : PROGRAMMATIC_SCROLL_TIMEOUT_MS;
+    programmaticClearTimer = setTimeout(() => {
+      clearProgrammaticFlag();
+      checkOverflow();
+      onSettled?.();
+    }, safetyTimeoutMs);
+
+    scrollAnimator.scrollTo(targetLeft, {
+      instant: behavior === 'instant',
+      tauMs: 55,
+      onComplete: () => {
         clearProgrammaticFlag();
         checkOverflow();
+        onSettled?.();
       },
-      behavior === 'instant' ? 50 : PROGRAMMATIC_SCROLL_TIMEOUT_MS,
-    );
+    });
   }
 
   function scheduleUserScrollRestore(delayMs = USER_SCROLL_RESTORE_DEBOUNCE_MS) {
@@ -136,11 +164,14 @@
     if (!scrollContainer) return;
     cancelAllScrollTimers();
     clearProgrammaticFlag();
-    // Support horizontal wheel/trackpad gesture or standard vertical wheel
-    const delta = e.deltaX !== 0 ? e.deltaX : e.deltaY;
+    const { delta, isPrecisionTrackpad } = normalizeWheelDelta(e, scrollContainer.clientWidth);
     if (delta !== 0) {
       e.preventDefault();
-      scrollContainer.scrollBy({ left: delta, behavior: 'instant' });
+      scrollAnimator.scrollBy(delta, {
+        tauMs: isPrecisionTrackpad
+          ? scrollAnimator.TRACKPAD_TAU_MS
+          : scrollAnimator.DEFAULT_WHEEL_TAU_MS,
+      });
       checkOverflow();
       if (appState.autoFollowActiveTab) {
         scheduleUserScrollRestore(USER_SCROLL_RESTORE_DEBOUNCE_MS);
@@ -152,9 +183,11 @@
     if (!scrollContainer) return;
     cancelAllScrollTimers();
     clearProgrammaticFlag();
-    const offset = direction === 'left' ? -200 : 200;
-    scrollContainer.scrollBy({ left: offset, behavior: 'smooth' });
-    setTimeout(checkOverflow, 250);
+    const offset = direction === 'left' ? -220 : 220;
+    scrollAnimator.scrollBy(offset, {
+      tauMs: scrollAnimator.DEFAULT_BUTTON_TAU_MS,
+    });
+    checkOverflow();
     if (appState.autoFollowActiveTab) {
       scheduleUserScrollRestore(320);
     }
@@ -189,38 +222,41 @@
     }
 
     const useNativeScrollIntoView = !isFirstTab && canScrollLeft;
-    performControlledScroll(targetLeft, behavior, useNativeScrollIntoView ? activeEl : undefined);
-
-    if (behavior === 'smooth' && allowSettleRetry && appState.autoFollowActiveTab) {
-      cancelSettleFollow();
-      // Single bounded re-check if mounting/unmounting scroll chevrons shifted width mid-scroll
-      settleFollowTimer = setTimeout(() => {
-        settleFollowTimer = null;
-        if (
-          !scrollContainer ||
-          !appState.autoFollowActiveTab ||
-          appState.activeTabId !== activeId ||
-          isPointerDraggingScroll
-        ) {
-          return;
-        }
-        const el = getTabElement(activeId);
-        if (!el) return;
-        const retryLeft = computeAutoFollowScrollLeft({
-          scrollLeft: scrollContainer.scrollLeft,
-          scrollWidth: scrollContainer.scrollWidth,
-          clientWidth: scrollContainer.clientWidth,
-          containerRect: scrollContainer.getBoundingClientRect(),
-          tabRect: el.getBoundingClientRect(),
-          isFirstTab: el === scrollContainer.firstElementChild,
-          canScrollLeft,
-        });
-        if (retryLeft !== null) {
-          scrollActiveTabIntoView('smooth', false);
-        }
-        checkOverflow();
-      }, 420);
-    }
+    cancelSettleFollow();
+    performControlledScroll(
+      targetLeft,
+      behavior,
+      useNativeScrollIntoView ? activeEl : undefined,
+      behavior === 'smooth' && allowSettleRetry && appState.autoFollowActiveTab
+        ? () => {
+            requestAnimationFrame(() => {
+              if (
+                !scrollContainer ||
+                !appState.autoFollowActiveTab ||
+                appState.activeTabId !== activeId ||
+                isPointerDraggingScroll
+              ) {
+                return;
+              }
+              const el = getTabElement(activeId);
+              if (!el) return;
+              const retryLeft = computeAutoFollowScrollLeft({
+                scrollLeft: scrollContainer.scrollLeft,
+                scrollWidth: scrollContainer.scrollWidth,
+                clientWidth: scrollContainer.clientWidth,
+                containerRect: scrollContainer.getBoundingClientRect(),
+                tabRect: el.getBoundingClientRect(),
+                isFirstTab: el === scrollContainer.firstElementChild,
+                canScrollLeft,
+              });
+              if (retryLeft !== null) {
+                scrollActiveTabIntoView('smooth', false);
+              }
+              checkOverflow();
+            });
+          }
+        : undefined,
+    );
     checkOverflow();
   }
 
@@ -287,6 +323,7 @@
   function handlePointerDown(e: PointerEvent) {
     if (!scrollContainer || e.target !== scrollContainer) return;
     isPointerDraggingScroll = true;
+    scrollAnimator.cancel();
     cancelAllScrollTimers();
     clearProgrammaticFlag();
   }
@@ -344,6 +381,7 @@
 
     if (!autoFollow) {
       completedFollowSeq = -1;
+      scrollAnimator.cancel();
       cancelAllScrollTimers();
       clearProgrammaticFlag();
       return;
@@ -374,6 +412,7 @@
 
     if (typeof ResizeObserver === 'undefined' || !scrollContainer) {
       return () => {
+        scrollAnimator.cancel();
         cancelAllScrollTimers();
         clearProgrammaticFlag();
         window.removeEventListener('pointerup', handleWindowPointerEnd);
@@ -392,13 +431,16 @@
         widthChanged &&
         appState.autoFollowActiveTab &&
         !isProgrammaticScroll &&
-        !isPointerDraggingScroll
+        !isPointerDraggingScroll &&
+        !scrollAnimator.isAnimating() &&
+        userScrollRestoreTimer === null
       ) {
         scrollActiveTabIntoView('instant', false);
       }
     });
     ro.observe(scrollContainer);
     return () => {
+      scrollAnimator.cancel();
       cancelAllScrollTimers();
       clearProgrammaticFlag();
       window.removeEventListener('pointerup', handleWindowPointerEnd);
@@ -435,7 +477,7 @@
     onscroll={handleScroll}
     onscrollend={handleScrollEnd}
     onpointerdown={handlePointerDown}
-    class="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 px-1 py-1 no-scrollbar scroll-smooth"
+    class="flex-1 flex items-center gap-1.5 overflow-x-auto min-w-0 px-1 py-1 no-scrollbar"
   >
     {#each appState.tabs as tab, index (tab.id)}
       {@const isActive = appState.activeTabId === tab.id}

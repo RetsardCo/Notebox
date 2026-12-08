@@ -23,8 +23,26 @@ import type {
   VaultMode,
   VaultDiagnostic,
   MigrationPreflightReport,
+  BaseThemeId,
+  CustomColorMode,
+  CustomColorTokenKey,
+  CustomUiColorsSettings,
+  ThemeColorCustomization,
 } from '../types';
 import { clampZoom, zoomIn, zoomOut, resetZoom } from '../utils/zoom';
+import {
+  ALL_CUSTOMIZABLE_CSS_VARS,
+  buildCustomCssVars,
+  contrastRatio,
+  createEmptyCustomUiColors,
+  ensureAccessibleFgForBg,
+  evaluatePaletteContrast,
+  mixHex,
+  normalizeBaseThemeId,
+  parseHexColor,
+  resolveEffectiveTokens,
+  sanitizeCustomUiColors,
+} from '../utils/customColors';
 
 function formatErrorDetail(e: unknown): string {
   if (typeof e === 'string') return e;
@@ -143,6 +161,7 @@ class AppStore {
   sidebarCollapsed = $state<boolean>(false);
   noteListCollapsed = $state<boolean>(false);
   theme = $state<string>('lavender');
+  customUiColors = $state<CustomUiColorsSettings>(createEmptyCustomUiColors());
   wordWrap = $state<boolean>(true);
   autoFollowActiveTab = $state<boolean>(true);
   fontSize = $state<number>(15);
@@ -826,6 +845,7 @@ class AppStore {
       }
 
       this.theme = savedSession.theme || 'lavender';
+      this.customUiColors = sanitizeCustomUiColors(savedSession.custom_ui_colors);
       this.viewMode = savedSession.view_mode || 'list';
       this.wordWrap = savedSession.word_wrap !== false;
       this.autoFollowActiveTab = savedSession.auto_follow_active_tab !== false;
@@ -869,6 +889,7 @@ class AppStore {
       }
 
       this.theme = savedSession.theme || 'lavender';
+      this.customUiColors = sanitizeCustomUiColors(savedSession.custom_ui_colors);
       this.viewMode = savedSession.view_mode || 'list';
       this.wordWrap = savedSession.word_wrap !== false;
       this.autoFollowActiveTab = savedSession.auto_follow_active_tab !== false;
@@ -1124,6 +1145,297 @@ class AppStore {
         window.localStorage.setItem('notebox:theme', resolved);
       }
     } catch {}
+    this.applyCustomUiColors(normalizeBaseThemeId(resolved));
+  }
+
+  get activeBaseThemeId(): BaseThemeId {
+    return normalizeBaseThemeId(this.theme);
+  }
+
+  get currentThemeCustomization(): ThemeColorCustomization | null {
+    return this.customUiColors.perTheme[this.activeBaseThemeId] ?? null;
+  }
+
+  get isCurrentThemeCustomized(): boolean {
+    const base = this.activeBaseThemeId;
+    return (
+      this.customUiColors.activeOverrideTheme === base &&
+      Boolean(this.customUiColors.perTheme[base]?.enabled)
+    );
+  }
+
+  get hasSavedCustomColorsForCurrentTheme(): boolean {
+    const entry = this.customUiColors.perTheme[this.activeBaseThemeId];
+    return Boolean(entry && (entry.simpleAccent || Object.keys(entry.tokens).length > 0));
+  }
+
+  get effectiveColorTokens(): Record<CustomColorTokenKey, string> {
+    const base = this.activeBaseThemeId;
+    const custom =
+      this.customUiColors.activeOverrideTheme === base
+        ? this.customUiColors.perTheme[base] ?? null
+        : null;
+    return resolveEffectiveTokens(base, custom);
+  }
+
+  get customPaletteContrast() {
+    return evaluatePaletteContrast(this.effectiveColorTokens);
+  }
+
+  applyCustomUiColors(baseTheme: BaseThemeId = this.activeBaseThemeId) {
+    const custom =
+      this.customUiColors.activeOverrideTheme === baseTheme
+        ? this.customUiColors.perTheme[baseTheme] ?? null
+        : null;
+    const vars = buildCustomCssVars(baseTheme, custom);
+    const hasVars = Object.keys(vars).length > 0;
+
+    if (typeof document !== 'undefined' && document.documentElement?.style) {
+      const style = document.documentElement.style;
+      for (const cssVar of ALL_CUSTOMIZABLE_CSS_VARS) {
+        style.removeProperty(cssVar);
+      }
+      if (hasVars) {
+        for (const [cssVar, val] of Object.entries(vars)) {
+          style.setProperty(cssVar, val);
+        }
+      }
+    }
+
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (hasVars && typeof window.localStorage.setItem === 'function') {
+          window.localStorage.setItem(
+            'notebox:custom-ui-vars',
+            JSON.stringify({ theme: baseTheme, vars }),
+          );
+        } else if (typeof window.localStorage.removeItem === 'function') {
+          window.localStorage.removeItem('notebox:custom-ui-vars');
+        }
+      }
+    } catch {}
+  }
+
+  setCustomColorMode(mode: CustomColorMode) {
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    const nextEntry: ThemeColorCustomization = existing
+      ? { ...existing, mode }
+      : { enabled: false, mode, tokens: {} };
+    this.customUiColors = {
+      ...this.customUiColors,
+      perTheme: {
+        ...this.customUiColors.perTheme,
+        [base]: nextEntry,
+      },
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+  }
+
+  setSimpleCustomAccent(rawHex: string): boolean {
+    const parsed = parseHexColor(rawHex);
+    if (!parsed) return false;
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    const nextEntry: ThemeColorCustomization = {
+      enabled: true,
+      mode: 'simple',
+      simpleAccent: parsed,
+      tokens: existing?.tokens ? { ...existing.tokens } : {},
+    };
+    this.customUiColors = {
+      activeOverrideTheme: base,
+      perTheme: {
+        ...this.customUiColors.perTheme,
+        [base]: nextEntry,
+      },
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+    return true;
+  }
+
+  setCustomColorToken(key: CustomColorTokenKey, rawHex: string): boolean {
+    const parsed = parseHexColor(rawHex);
+    if (!parsed) return false;
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    const nextTokens = {
+      ...(existing?.tokens ?? {}),
+      [key]: parsed,
+    };
+    const nextEntry: ThemeColorCustomization = {
+      enabled: true,
+      mode: 'advanced',
+      ...(existing?.simpleAccent ? { simpleAccent: existing.simpleAccent } : {}),
+      tokens: nextTokens,
+    };
+    this.customUiColors = {
+      activeOverrideTheme: base,
+      perTheme: {
+        ...this.customUiColors.perTheme,
+        [base]: nextEntry,
+      },
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+    return true;
+  }
+
+  resetCustomColorToken(key: CustomColorTokenKey) {
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    if (!existing) return;
+
+    if (existing.mode === 'simple' && key === 'accent') {
+      const hasAdvTokens = Object.keys(existing.tokens).length > 0;
+      if (!hasAdvTokens) {
+        this.resetCustomPaletteForCurrentTheme();
+        return;
+      }
+      const nextEntry: ThemeColorCustomization = {
+        ...existing,
+        enabled: false,
+        simpleAccent: undefined,
+      };
+      this.customUiColors = {
+        activeOverrideTheme:
+          this.customUiColors.activeOverrideTheme === base
+            ? null
+            : this.customUiColors.activeOverrideTheme,
+        perTheme: {
+          ...this.customUiColors.perTheme,
+          [base]: nextEntry,
+        },
+      };
+      this.applyCustomUiColors(base);
+      this.scheduleSessionSave();
+      return;
+    }
+
+    const nextTokens = { ...existing.tokens };
+    delete nextTokens[key];
+    const hasRemaining = Object.keys(nextTokens).length > 0;
+
+    const nextPerTheme = { ...this.customUiColors.perTheme };
+    if (!hasRemaining && !existing.simpleAccent) {
+      delete nextPerTheme[base];
+    } else {
+      nextPerTheme[base] = {
+        ...existing,
+        enabled: hasRemaining,
+        tokens: nextTokens,
+      };
+    }
+
+    this.customUiColors = {
+      activeOverrideTheme: hasRemaining ? base : null,
+      perTheme: nextPerTheme,
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+  }
+
+  applySavedCustomColorsForCurrentTheme() {
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    if (!existing) return;
+    const hasContent = Boolean(existing.simpleAccent) || Object.keys(existing.tokens).length > 0;
+    if (!hasContent) return;
+    const resolvedMode: CustomColorMode =
+      existing.mode === 'simple' && existing.simpleAccent
+        ? 'simple'
+        : Object.keys(existing.tokens).length > 0
+          ? 'advanced'
+          : 'simple';
+    this.customUiColors = {
+      activeOverrideTheme: base,
+      perTheme: {
+        ...this.customUiColors.perTheme,
+        [base]: {
+          ...existing,
+          enabled: true,
+          mode: resolvedMode,
+        },
+      },
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+  }
+
+  restoreThemeDefaults() {
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    const nextPerTheme = { ...this.customUiColors.perTheme };
+    if (existing) {
+      nextPerTheme[base] = {
+        ...existing,
+        enabled: false,
+      };
+    }
+    this.customUiColors = {
+      activeOverrideTheme: null,
+      perTheme: nextPerTheme,
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+  }
+
+  resetCustomPaletteForCurrentTheme() {
+    const base = this.activeBaseThemeId;
+    const nextPerTheme = { ...this.customUiColors.perTheme };
+    delete nextPerTheme[base];
+    this.customUiColors = {
+      activeOverrideTheme:
+        this.customUiColors.activeOverrideTheme === base
+          ? null
+          : this.customUiColors.activeOverrideTheme,
+      perTheme: nextPerTheme,
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
+  }
+
+  fixCustomPaletteContrast() {
+    const effective = this.effectiveColorTokens;
+    const base = this.activeBaseThemeId;
+    const existing = this.customUiColors.perTheme[base];
+    const nextTokens = { ...(existing?.tokens ?? {}) };
+
+    // Choose high-contrast primary text relative to Primary Background first;
+    // if Surface sits in an opposite luminance polarity that conflicts with >= 4.5:1,
+    // also adjust Surface so both background and cards stay readable together.
+    const fixedPrimary = ensureAccessibleFgForBg(effective.textPrimary, effective.bgPrimary, 4.5);
+    let nextSurface = effective.surface;
+    if (contrastRatio(fixedPrimary, nextSurface) < 4.5) {
+      nextSurface = mixHex(effective.bgPrimary, fixedPrimary, 0.04);
+      nextTokens.surface = nextSurface;
+    }
+
+    const fixedSecondary = ensureAccessibleFgForBg(
+      effective.textSecondary,
+      effective.bgPrimary,
+      4.5,
+    );
+    const tunedSecondary = mixHex(fixedSecondary, fixedPrimary, 0.12);
+    nextTokens.textPrimary = fixedPrimary;
+    nextTokens.textSecondary = tunedSecondary;
+
+    this.customUiColors = {
+      activeOverrideTheme: base,
+      perTheme: {
+        ...this.customUiColors.perTheme,
+        [base]: {
+          enabled: true,
+          mode: 'advanced',
+          ...(existing?.simpleAccent ? { simpleAccent: existing.simpleAccent } : {}),
+          tokens: nextTokens,
+        },
+      },
+    };
+    this.applyCustomUiColors(base);
+    this.scheduleSessionSave();
   }
 
   applyDensity(density: string) {
@@ -1161,6 +1473,14 @@ class AppStore {
   }
 
   setTheme(themeId: string) {
+    // Selecting a predefined theme restores that theme's pure default palette
+    // while keeping per-theme saved custom overrides available.
+    if (this.customUiColors.activeOverrideTheme !== null) {
+      this.customUiColors = {
+        ...this.customUiColors,
+        activeOverrideTheme: null,
+      };
+    }
     this.applyTheme(themeId);
     this.scheduleSessionSave();
   }
@@ -2420,6 +2740,7 @@ class AppStore {
       startup_view: this.startupView,
       confirm_tag_delete: this.confirmTagDelete,
       confirm_permanent_delete: this.confirmPermanentDelete,
+      custom_ui_colors: this.customUiColors,
     };
     try {
       await sessionService.saveSession(session);

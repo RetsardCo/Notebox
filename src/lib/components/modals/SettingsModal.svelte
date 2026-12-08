@@ -1,6 +1,7 @@
 <script lang="ts">
   import { appState } from '$lib/stores/appState.svelte';
   import { PALETTES, type MigrationPreflightReport } from '$lib/types';
+  import CustomUiColorsPanel from './CustomUiColorsPanel.svelte';
   import {
     X,
     Folder,
@@ -442,6 +443,14 @@
                             <span class="text-[9.5px] px-1 py-0.5 rounded font-medium opacity-60 shrink-0" style="background-color: var(--border-subtle); color: var(--text-secondary);">
                               {pal.type}
                             </span>
+                            {#if isSelected && appState.isCurrentThemeCustomized}
+                              <span
+                                class="text-[9px] px-1 py-0.5 rounded font-semibold shrink-0"
+                                style="background-color: var(--accent-light); color: var(--accent-text);"
+                              >
+                                Custom
+                              </span>
+                            {/if}
                           </div>
 
                           {#if isSelected}
@@ -502,6 +511,9 @@
                   </button>
                 </div>
               </div>
+
+              <!-- Custom UI Colors Panel (Additive) -->
+              <CustomUiColorsPanel />
             </div>
 
           <!-- 3. EDITOR CATEGORY -->
@@ -985,7 +997,7 @@
                   <h3 class="text-base font-bold tracking-tight" style="color: var(--text-primary);">Notebox Desktop</h3>
                   <div class="flex items-center justify-center gap-2 mt-1">
                     <span class="text-[11px] font-mono font-medium px-2 py-0.5 rounded-full" style="background-color: var(--accent-light); color: var(--accent-text);">
-                      v0.1.0 (Production)
+                      v1.0.0
                     </span>
                     <span class="text-[11px] font-mono px-2 py-0.5 rounded-full border" style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);">
                       Tauri v2

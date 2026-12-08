@@ -20,3 +20,7 @@ target/
 NoteFlow/
 .agents/
 .edge-profile/
+/dist/
+
+# Test output
+.vitest/

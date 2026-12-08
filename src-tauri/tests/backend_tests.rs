@@ -550,6 +550,7 @@ mod tests {
             density: "comfortable".to_string(),
             zoom_level: Some(100),
             sort_by: Some("updated".to_string()),
+            custom_ui_colors: None,
         };
         save_session_core(&db, session).expect("save_session failed");
 
@@ -861,6 +862,7 @@ mod tests {
             density: "comfortable".to_string(),
             zoom_level: Some(100),
             sort_by: Some("updated".to_string()),
+            custom_ui_colors: None,
         };
         save_session_core(&db, session).expect("save session");
 
@@ -1341,6 +1343,69 @@ mod tests {
 
         let reloaded = get_session_core(&db).unwrap().expect("updated session should load");
         assert!(!reloaded.auto_follow_active_tab);
+    }
+
+    #[test]
+    fn test_session_custom_ui_colors_backward_compat_roundtrip_and_startup_bg() {
+        use notebox_lib::commands::session::{get_session_core, save_session_core};
+        use notebox_lib::read_saved_theme_bg_color;
+        use serde_json::json;
+        use tauri::window::Color;
+
+        let dir = tempdir().unwrap();
+        let vault_path = dir.path().to_path_buf();
+        let db = Database::new(vault_path.clone()).unwrap();
+
+        // 1. Existing session JSON without custom_ui_colors loads cleanly as None
+        let notebox_dir = vault_path.join(".notebox");
+        std::fs::create_dir_all(&notebox_dir).unwrap();
+        let legacy_json = r#"{
+          "tabs": [],
+          "active_tab_id": null,
+          "selected_folder_id": null,
+          "selected_tag": null,
+          "selected_smart_folder": "all",
+          "theme": "midnight"
+        }"#;
+        std::fs::write(notebox_dir.join("session.json"), legacy_json).unwrap();
+        let loaded = get_session_core(&db).unwrap().unwrap();
+        assert!(loaded.custom_ui_colors.is_none());
+        assert_eq!(read_saved_theme_bg_color(&vault_path), Color(0x0d, 0x12, 0x18, 0xff));
+
+        // 2. Saving custom_ui_colors persists and overrides startup bg when activeOverrideTheme matches
+        let mut with_custom = loaded;
+        with_custom.custom_ui_colors = Some(json!({
+            "activeOverrideTheme": "midnight",
+            "perTheme": {
+                "midnight": {
+                    "enabled": true,
+                    "mode": "advanced",
+                    "tokens": {
+                        "bgPrimary": "#1A2B3C",
+                        "accent": "#8B5CF6"
+                    }
+                }
+            }
+        }));
+        save_session_core(&db, with_custom).unwrap();
+        let reloaded = get_session_core(&db).unwrap().unwrap();
+        assert!(reloaded.custom_ui_colors.is_some());
+        assert_eq!(read_saved_theme_bg_color(&vault_path), Color(0x1a, 0x2b, 0x3c, 0xff));
+
+        // 3. Invalid hex falls back safely to predefined base theme bg
+        let mut bad_hex = reloaded;
+        bad_hex.custom_ui_colors = Some(json!({
+            "activeOverrideTheme": "midnight",
+            "perTheme": {
+                "midnight": {
+                    "enabled": true,
+                    "mode": "advanced",
+                    "tokens": { "bgPrimary": "NOT_HEX" }
+                }
+            }
+        }));
+        save_session_core(&db, bad_hex).unwrap();
+        assert_eq!(read_saved_theme_bg_color(&vault_path), Color(0x0d, 0x12, 0x18, 0xff));
     }
 }
 

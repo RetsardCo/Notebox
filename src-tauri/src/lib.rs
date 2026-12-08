@@ -42,6 +42,18 @@ impl StartupWindowState {
 #[derive(Deserialize)]
 struct ThemeOnlySession {
     theme: Option<String>,
+    custom_ui_colors: Option<serde_json::Value>,
+}
+
+fn parse_hex_rgb_color(raw: &str) -> Option<Color> {
+    let trimmed = raw.trim().strip_prefix('#')?;
+    if trimmed.len() == 6 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let r = u8::from_str_radix(&trimmed[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&trimmed[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&trimmed[4..6], 16).ok()?;
+        return Some(Color(r, g, b, 0xff));
+    }
+    None
 }
 
 /// Maps a persisted theme name to the exact `--bg-window` / `--bg-titlebar` RGBA color
@@ -57,6 +69,50 @@ pub fn resolve_theme_bg_color(theme: Option<&str>) -> Color {
     }
 }
 
+fn resolve_session_startup_bg_color(parsed: &ThemeOnlySession) -> Color {
+    let lowered_theme = parsed
+        .theme
+        .as_deref()
+        .map(|t| t.trim().to_ascii_lowercase());
+    let base_theme = match lowered_theme.as_deref() {
+        Some("dark") => "midnight",
+        Some("light") | Some("system") | None => "lavender",
+        Some(other) => other,
+    };
+
+    if let Some(custom) = parsed.custom_ui_colors.as_ref() {
+        let active_override = custom
+            .get("activeOverrideTheme")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase());
+        if active_override.as_deref() == Some(base_theme) {
+            if let Some(theme_entry) = custom.get("perTheme").and_then(|pt| pt.get(base_theme)) {
+                let enabled = theme_entry
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mode = theme_entry
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("advanced");
+                if enabled && mode == "advanced" {
+                    if let Some(bg_hex) = theme_entry
+                        .get("tokens")
+                        .and_then(|t| t.get("bgPrimary"))
+                        .and_then(|v| v.as_str())
+                    {
+                        if let Some(color) = parse_hex_rgb_color(bg_hex) {
+                            return color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    resolve_theme_bg_color(parsed.theme.as_deref())
+}
+
 /// Performs a lightweight, lock-free partial read of `session.json`'s `theme` field
 /// before window reveal so the native WebView2 background matches the user's saved theme.
 pub fn read_saved_theme_bg_color(vault_dir: &Path) -> Color {
@@ -68,7 +124,7 @@ pub fn read_saved_theme_bg_color(vault_dir: &Path) -> Color {
     for path in candidates {
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(parsed) = serde_json::from_str::<ThemeOnlySession>(&raw) {
-                return resolve_theme_bg_color(parsed.theme.as_deref());
+                return resolve_session_startup_bg_color(&parsed);
             }
             break;
         }
@@ -233,6 +289,13 @@ mod lifecycle_commands {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let portable_layout = vault::portable::bootstrap_portable_for_process();
+    let is_portable = portable_layout.is_some();
+    if vault::win32::detect_webview2_runtime_version().is_none() {
+        let msg = vault::win32::format_missing_webview2_message(is_portable);
+        eprintln!("[notebox] WebView2 Runtime missing: {}", msg);
+        vault::win32::show_native_error_dialog("Notebox — WebView2 Runtime Required", &msg);
+        std::process::exit(3);
+    }
     let (database, vault_status, vault_lock) =
         open_startup_vault(&VaultEnvironment::from_system_with_portable(portable_layout.as_ref()));
     let startup_bg_color = if vault_status.vault_path.trim().is_empty() {
@@ -367,5 +430,10 @@ pub fn run() {
             lifecycle_commands::cancel_window_close,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|err| {
+            let msg = vault::win32::format_runtime_startup_error(&err.to_string(), is_portable);
+            eprintln!("[notebox] Fatal startup error: {}", err);
+            vault::win32::show_native_error_dialog("Notebox — Startup Error", &msg);
+            std::process::exit(3);
+        });
 }

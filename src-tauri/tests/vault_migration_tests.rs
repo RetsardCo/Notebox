@@ -131,6 +131,7 @@ fn seed_rich_legacy_vault(vault_path: &Path) -> (String, String, Vec<u8>) {
         startup_view: "all".into(),
         confirm_tag_delete: true,
         confirm_permanent_delete: true,
+        custom_ui_colors: None,
     };
     save_session_core(&db, sess).unwrap();
 
