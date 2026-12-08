@@ -20,6 +20,9 @@ import type {
   ViewMode,
   ConfirmDialogOptions,
   ToastMessage,
+  VaultMode,
+  VaultDiagnostic,
+  MigrationPreflightReport,
 } from '../types';
 import { clampZoom, zoomIn, zoomOut, resetZoom } from '../utils/zoom';
 
@@ -194,6 +197,15 @@ class AppStore {
   saveStatus = $state<'saved' | 'saving' | 'dirty'>('saved');
   vaultPath = $state<string>('');
   dbConnected = $state<boolean>(false);
+  vaultMode = $state<VaultMode>('first_launch');
+  vaultConfigPath = $state<string | null>(null);
+  legacyVaultDetected = $state<string | null>(null);
+  previousVaultPath = $state<string | null>(null);
+  migrationRecoveryNotice = $state<string | null>(null);
+  vaultRuntimeCachePath = $state<string | null>(null);
+  vaultDiagnostic = $state<VaultDiagnostic | null>(null);
+  isRetryingVault = $state<boolean>(false);
+  isMigratingVault = $state<boolean>(false);
 
   // Modals
   settingsOpen = $state<boolean>(false);
@@ -672,14 +684,49 @@ class AppStore {
   async init() {
     this.dbConnected = false;
     this.unlockedNoteIds = new Set();
+    this.vaultDiagnostic = null;
+    this.previousVaultPath = null;
+    this.migrationRecoveryNotice = null;
+    this.vaultRuntimeCachePath = null;
+    closeConfirmed = false;
     let savedSession: SessionState | null = null;
     let bootstrap: BootstrapPayload | null = null;
+    let bootstrapError: unknown = null;
 
     try {
       bootstrap = await sessionService.bootstrapApp();
     } catch (e) {
       console.warn('Batched bootstrap failed, falling back to individual startup calls:', e);
       bootstrap = null;
+      bootstrapError = e;
+    }
+
+    if (bootstrap?.vault_status) {
+      const vs = bootstrap.vault_status;
+      this.vaultMode = vs.mode;
+      this.vaultConfigPath = vs.config_path ?? null;
+      this.legacyVaultDetected = vs.legacy_vault_detected ?? null;
+      this.previousVaultPath = vs.previous_vault_path ?? null;
+      this.migrationRecoveryNotice = vs.migration_recovery_notice ?? null;
+      this.vaultRuntimeCachePath = vs.runtime_cache_path ?? null;
+      this.vaultPath = vs.vault_path || bootstrap.vault_path || '';
+      if (vs.migration_recovery_notice) {
+        this.pushToast({
+          type: 'info',
+          message: vs.migration_recovery_notice,
+        });
+      }
+      if (!vs.connected && vs.diagnostic) {
+        this.vaultDiagnostic = vs.diagnostic;
+        this.folders = [];
+        this.tags = [];
+        this.notes = [];
+        this.tabs = [];
+        this.activeTabId = null;
+        this.applyTheme(this.theme);
+        this.applyDensity(this.density);
+        return;
+      }
     }
 
     if (bootstrap) {
@@ -696,6 +743,33 @@ class AppStore {
         });
       }
     } else {
+      const fallbackStatus = await sessionService.getVaultStatus().catch(() => null);
+      if (fallbackStatus) {
+        this.vaultMode = fallbackStatus.mode;
+        this.vaultConfigPath = fallbackStatus.config_path ?? null;
+        this.legacyVaultDetected = fallbackStatus.legacy_vault_detected ?? null;
+        this.previousVaultPath = fallbackStatus.previous_vault_path ?? null;
+        this.migrationRecoveryNotice = fallbackStatus.migration_recovery_notice ?? null;
+        this.vaultRuntimeCachePath = fallbackStatus.runtime_cache_path ?? null;
+        this.vaultPath = fallbackStatus.vault_path || '';
+        if (fallbackStatus.migration_recovery_notice) {
+          this.pushToast({
+            type: 'info',
+            message: fallbackStatus.migration_recovery_notice,
+          });
+        }
+        if (!fallbackStatus.connected && fallbackStatus.diagnostic) {
+          this.vaultDiagnostic = fallbackStatus.diagnostic;
+          this.folders = [];
+          this.tags = [];
+          this.notes = [];
+          this.tabs = [];
+          this.activeTabId = null;
+          this.applyTheme(this.theme);
+          this.applyDensity(this.density);
+          return;
+        }
+      }
       const [vaultPathResult, , , sessionResult] = await Promise.all([
         sessionService.getVaultPath().catch((e) => {
           console.warn('Could not get vault path:', e);
@@ -713,7 +787,7 @@ class AppStore {
           return null;
         }),
       ]);
-      this.vaultPath = vaultPathResult;
+      this.vaultPath = vaultPathResult || this.vaultPath;
       savedSession = sessionResult;
     }
 
@@ -827,6 +901,23 @@ class AppStore {
     } else {
       const notesLoaded = await this.loadNotes(false);
       this.dbConnected = this.vaultPath.trim().length > 0 && notesLoaded;
+      if (bootstrapError !== null && !this.dbConnected && !this.vaultDiagnostic) {
+        this.vaultDiagnostic = {
+          kind: 'corrupted_database',
+          title: 'Vault initialization failed',
+          message: 'Notebox could not connect to your vault during startup.',
+          detail: formatErrorDetail(bootstrapError),
+          path: this.vaultPath || null,
+          config_path: this.vaultConfigPath,
+          can_retry: true,
+        };
+        this.folders = [];
+        this.tags = [];
+        this.notes = [];
+        this.tabs = [];
+        this.activeTabId = null;
+        return;
+      }
     }
 
     // Restore tabs after vault note index is loaded so purged & locked tabs are handled safely
@@ -914,6 +1005,99 @@ class AppStore {
     }
 
     this.syncSaveStatus();
+  }
+
+  async retryVaultConnection(): Promise<boolean> {
+    if (this.isRetryingVault) return false;
+    this.isRetryingVault = true;
+    try {
+      const status = await sessionService.retryVaultConnection();
+      if (status) {
+        this.vaultMode = status.mode;
+        this.vaultConfigPath = status.config_path ?? null;
+        this.legacyVaultDetected = status.legacy_vault_detected ?? null;
+        this.previousVaultPath = status.previous_vault_path ?? null;
+        this.migrationRecoveryNotice = status.migration_recovery_notice ?? null;
+        this.vaultRuntimeCachePath = status.runtime_cache_path ?? null;
+        this.vaultPath = status.vault_path || '';
+        this.vaultDiagnostic = status.diagnostic ?? null;
+      }
+      await this.init();
+      return this.dbConnected && !this.vaultDiagnostic;
+    } finally {
+      this.isRetryingVault = false;
+    }
+  }
+
+  async getMigrationPreflight(): Promise<MigrationPreflightReport> {
+    return sessionService.getMigrationPreflight();
+  }
+
+  async migrateLegacyVault(): Promise<boolean> {
+    if (this.isMigratingVault) return false;
+    this.isMigratingVault = true;
+    try {
+      this.clearAutoSaveTimer();
+      for (const tab of this.tabs) {
+        if (tab.is_dirty && !this.isEmptyScratchTab(tab)) {
+          const saved = await this.saveTab(tab.id);
+          if (!saved) {
+            this.pushToast({
+              type: 'error',
+              message: 'Save pending note changes before migrating vault.',
+            });
+            return false;
+          }
+        }
+      }
+      await this.persistSession();
+
+      const res = await sessionService.runVaultMigration();
+      this.unlockedNoteIds = new Set();
+      await this.init();
+      this.pushToast({
+        type: 'success',
+        message: `Migrated ${res.result.files_copied} files cleanly to installed vault storage.`,
+        detail: `Original vault preserved at ${res.result.source_path}`,
+      });
+      return true;
+    } catch (e) {
+      this.pushToast({
+        type: 'error',
+        message: 'Vault migration failed.',
+        detail: formatErrorDetail(e),
+      });
+      return false;
+    } finally {
+      this.isMigratingVault = false;
+    }
+  }
+
+  async rollbackVaultMigration(): Promise<boolean> {
+    if (this.isMigratingVault) return false;
+    this.isMigratingVault = true;
+    try {
+      const res = await sessionService.rollbackVaultMigration();
+      this.unlockedNoteIds = new Set();
+      await this.init();
+      this.pushToast({
+        type: 'info',
+        message: `Restored previous vault at ${res.result.restored_vault_path}.`,
+        detail: res.result.archived_destination_path
+          ? `Previous destination archived to ${res.result.archived_destination_path}`
+          : undefined,
+      });
+      return true;
+    } catch (e) {
+      this.pushToast({
+        type: 'error',
+        message: 'Vault rollback failed.',
+        detail: formatErrorDetail(e),
+      });
+      return false;
+    } finally {
+      this.isMigratingVault = false;
+    }
   }
 
   applyTheme(theme: string) {
@@ -2183,6 +2367,7 @@ class AppStore {
   }
 
   scheduleSessionSave() {
+    if (this.vaultDiagnostic) return;
     if (sessionSaveTimer) {
       clearTimeout(sessionSaveTimer);
     }
@@ -2196,6 +2381,9 @@ class AppStore {
     if (sessionSaveTimer) {
       clearTimeout(sessionSaveTimer);
       sessionSaveTimer = null;
+    }
+    if (this.vaultDiagnostic) {
+      return true;
     }
     const sanitizedTabs: TabState[] = this.tabs.map((tab) => {
       if (!tab.note_id) return tab;
@@ -2249,6 +2437,15 @@ class AppStore {
 
   async flushOnClose(timeoutMs: number = 5000): Promise<CloseFlushResult> {
     if (closeConfirmed && this.tabs.every((t) => !t.is_dirty || this.isEmptyScratchTab(t))) {
+      return { ok: true, failedTabs: [], sessionSaved: true, timedOut: false, errors: [] };
+    }
+    if (this.vaultDiagnostic) {
+      this.invalidateSoftDeleteUndo();
+      this.clearAutoSaveTimer();
+      if (sessionSaveTimer) {
+        clearTimeout(sessionSaveTimer);
+        sessionSaveTimer = null;
+      }
       return { ok: true, failedTabs: [], sessionSaved: true, timedOut: false, errors: [] };
     }
     if (inFlightCloseFlush) {

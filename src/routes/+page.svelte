@@ -17,8 +17,8 @@
   import ConfirmModal from '$lib/components/modals/ConfirmModal.svelte';
   import { handleZoomKey } from '$lib/utils/zoom';
 
-  let editorComponent: any = null;
-  let findReplaceComponent: any = null;
+  let editorComponent = $state<any>(null);
+  let findReplaceComponent = $state<any>(null);
 
   function openExportModal() {
     if (!appState.activeTab) {
@@ -373,6 +373,85 @@
   <!-- Custom macOS Window Titlebar with 3 Interactive Dots -->
   <TitleBar />
 
+  {#if appState.vaultDiagnostic}
+    {@const diag = appState.vaultDiagnostic}
+    <main
+      data-testid="vault-recovery-view"
+      role="alert"
+      class="flex-1 flex items-center justify-center p-6 overflow-y-auto"
+      style="background-color: var(--bg-window); color: var(--text-primary);"
+    >
+      <div
+        class="w-full max-w-xl rounded-2xl border p-6 shadow-xl space-y-5"
+        style="background-color: var(--bg-modal); border-color: var(--border-subtle);"
+      >
+        <div class="flex items-start justify-between gap-3">
+          <div class="space-y-1">
+            <span
+              data-testid="vault-diagnostic-kind"
+              class="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-400"
+            >
+              {diag.kind}
+            </span>
+            <h1 class="text-lg font-bold tracking-tight" style="color: var(--text-primary);">
+              {diag.title}
+            </h1>
+          </div>
+        </div>
+
+        <p class="text-sm leading-relaxed" style="color: var(--text-secondary);">
+          {diag.message}
+        </p>
+
+        <div
+          class="p-3.5 rounded-xl border text-xs space-y-1.5 font-mono break-all"
+          style="background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-secondary);"
+        >
+          {#if diag.path}
+            <div><strong style="color: var(--text-primary);">Vault path:</strong> {diag.path}</div>
+          {/if}
+          {#if diag.config_path}
+            <div><strong style="color: var(--text-primary);">Config file:</strong> {diag.config_path}</div>
+          {/if}
+          <div><strong style="color: var(--text-primary);">Detail:</strong> {diag.detail}</div>
+        </div>
+
+        <p class="text-xs leading-relaxed" style="color: var(--text-tertiary);">
+          Your existing files were not deleted, renamed, or overwritten with an empty replacement vault.
+        </p>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          {#if diag.path || diag.config_path}
+            <button
+              type="button"
+              onclick={() => {
+                const target = diag.path || diag.config_path || '';
+                if (target && typeof navigator !== 'undefined' && navigator.clipboard) {
+                  void navigator.clipboard.writeText(target);
+                }
+              }}
+              class="px-3.5 py-2 rounded-xl border text-xs font-medium cursor-pointer transition hover:bg-black/5 dark:hover:bg-white/10"
+              style="background-color: var(--bg-input); border-color: var(--border-subtle); color: var(--text-primary);"
+            >
+              Copy Path
+            </button>
+          {/if}
+          {#if diag.can_retry}
+            <button
+              type="button"
+              data-testid="vault-recovery-retry"
+              disabled={appState.isRetryingVault}
+              onclick={() => void appState.retryVaultConnection()}
+              class="px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer transition disabled:opacity-50"
+              style="background-color: var(--accent); color: var(--accent-contrast, #ffffff);"
+            >
+              {appState.isRetryingVault ? 'Retrying...' : 'Retry Connection'}
+            </button>
+          {/if}
+        </div>
+      </div>
+    </main>
+  {:else}
   <!-- Three-panel workspace with consistent island gutters -->
   <main class="flex-1 flex flex-row overflow-hidden min-h-0 workspace-container">
     <!-- Column 1: Sidebar (Folders, Smart Folders, Tags) -->
@@ -457,6 +536,7 @@
       <StatusBar />
     </section>
   </main>
+  {/if}
 </div>
 
 <!-- Global Notifications -->

@@ -95,8 +95,116 @@ export interface SessionState {
   confirm_permanent_delete?: boolean;
 }
 
+export type VaultMode =
+  | 'env_override'
+  | 'portable'
+  | 'installed_config'
+  | 'legacy_documents'
+  | 'first_launch';
+
+export type VaultDiagnosticKind =
+  | 'invalid_configuration'
+  | 'interrupted_migration'
+  | 'unavailable_drive'
+  | 'missing_vault'
+  | 'permission_denied'
+  | 'read_only_directory'
+  | 'empty_vault'
+  | 'corrupted_database';
+
+export interface VaultDiagnostic {
+  kind: VaultDiagnosticKind;
+  title: string;
+  message: string;
+  detail: string;
+  path: string | null;
+  config_path: string | null;
+  can_retry: boolean;
+}
+
+export interface VaultStatusPayload {
+  connected: boolean;
+  mode: VaultMode;
+  vault_path: string;
+  config_path: string | null;
+  legacy_vault_detected: string | null;
+  diagnostic: VaultDiagnostic | null;
+  previous_vault_path?: string | null;
+  migration_recovery_notice?: string | null;
+  runtime_cache_path?: string | null;
+}
+
+export type MigrationErrorKind =
+  | 'env_override_blocked'
+  | 'portable_mode_blocked'
+  | 'already_migrated'
+  | 'invalid_source'
+  | 'invalid_destination'
+  | 'destination_conflict'
+  | 'symlink_or_junction_detected'
+  | 'one_drive_placeholder_offline'
+  | 'path_too_long'
+  | 'insufficient_disk_space'
+  | 'lock_unavailable'
+  | 'source_read_failed'
+  | 'destination_write_failed'
+  | 'corrupted_source_database'
+  | 'verification_failed'
+  | 'promotion_failed'
+  | 'journal_error'
+  | 'rollback_error';
+
+export interface MigrationError {
+  kind: MigrationErrorKind;
+  message: string;
+  detail: string;
+}
+
+export interface MigrationPreflightReport {
+  can_migrate: boolean;
+  source_path: string;
+  destination_path: string;
+  config_path: string;
+  file_count: number;
+  total_bytes: number;
+  db_size_bytes: number;
+  locked_note_count: number;
+  required_dest_bytes: number;
+  available_dest_bytes: number;
+  required_temp_bytes: number;
+  available_temp_bytes: number;
+  blocking_error: MigrationError | null;
+}
+
+export interface MigrationResult {
+  migration_id: string;
+  source_path: string;
+  destination_path: string;
+  config_path: string;
+  files_copied: number;
+  total_bytes_verified: number;
+  locked_notes_verified: number;
+}
+
+export interface MigrationExecutionResponse {
+  result: MigrationResult;
+  vault_status: VaultStatusPayload;
+}
+
+export interface RollbackResult {
+  restored_vault_path: string;
+  archived_destination_path: string | null;
+  config_path: string;
+}
+
+export interface RollbackExecutionResponse {
+  result: RollbackResult;
+  vault_status: VaultStatusPayload;
+}
+
 export interface BootstrapPayload {
   vault_path: string;
+  vault_status?: VaultStatusPayload;
   folders: Folder[];
   tags: Tag[];
   session: SessionState | null;

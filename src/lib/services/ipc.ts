@@ -9,6 +9,10 @@ import type {
   BootstrapPayload,
   SearchResult,
   SortOption,
+  VaultStatusPayload,
+  MigrationPreflightReport,
+  MigrationExecutionResponse,
+  RollbackExecutionResponse,
 } from '../types';
 
 export const isTauri = typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
@@ -414,6 +418,33 @@ export const sessionService = {
 
   getVaultPath: async (): Promise<string> => {
     return safeInvoke('get_vault_path', undefined, '');
+  },
+
+  getVaultStatus: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('get_vault_status');
+  },
+
+  retryVaultConnection: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('retry_vault_connection');
+  },
+
+  recoverVaultMigration: async (): Promise<VaultStatusPayload | null> => {
+    if (!isTauriRuntime()) return null;
+    return safeInvoke<VaultStatusPayload>('recover_vault_migration');
+  },
+
+  getMigrationPreflight: async (): Promise<MigrationPreflightReport> => {
+    return safeInvoke<MigrationPreflightReport>('get_migration_preflight');
+  },
+
+  runVaultMigration: async (): Promise<MigrationExecutionResponse> => {
+    return safeInvoke<MigrationExecutionResponse>('run_vault_migration');
+  },
+
+  rollbackVaultMigration: async (): Promise<RollbackExecutionResponse> => {
+    return safeInvoke<RollbackExecutionResponse>('rollback_vault_migration');
   },
 };
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { appState } from '$lib/stores/appState.svelte';
-  import { PALETTES } from '$lib/types';
+  import { PALETTES, type MigrationPreflightReport } from '$lib/types';
   import {
     X,
     Folder,
@@ -22,6 +22,81 @@
   let shortcutSearch = $state('');
   let copiedVault = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+  let preflightReport = $state<MigrationPreflightReport | null>(null);
+  let isCheckingPreflight = $state(false);
+
+  async function checkMigrationPreflight() {
+    if (isCheckingPreflight) return;
+    isCheckingPreflight = true;
+    try {
+      preflightReport = await appState.getMigrationPreflight();
+    } catch (e) {
+      appState.pushToast({
+        type: 'error',
+        message: 'Migration preflight check failed.',
+        detail: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      isCheckingPreflight = false;
+    }
+  }
+
+  async function confirmAndRunMigration() {
+    const confirmed = await appState.confirm({
+      title: 'Migrate Legacy Vault to Installed Storage',
+      message: 'Copy and SHA-256 verify your notes into local installed application storage? Your original legacy vault folder will remain intact as a backup.',
+      detail: preflightReport
+        ? `${preflightReport.file_count} files (${Math.ceil(preflightReport.total_bytes / 1024)} KB) -> ${preflightReport.destination_path}`
+        : undefined,
+      confirmText: 'Migrate Vault',
+      cancelText: 'Cancel',
+    });
+    if (!confirmed) return;
+    const ok = await appState.migrateLegacyVault();
+    if (ok) {
+      preflightReport = null;
+    }
+  }
+
+  async function confirmAndRollbackMigration() {
+    const confirmed = await appState.confirm({
+      title: 'Roll Back to Previous Vault',
+      message: 'Switch configuration back to your preserved legacy vault folder? Your current installed vault folder will be archived rather than deleted.',
+      detail: appState.previousVaultPath ?? undefined,
+      confirmText: 'Roll Back',
+      cancelText: 'Cancel',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await appState.rollbackVaultMigration();
+  }
+
+  const VAULT_MODE_LABELS: Record<string, { label: string; badgeClass: string }> = {
+    portable: {
+      label: 'Portable Mode',
+      badgeClass: 'text-purple-600 dark:text-purple-400 bg-purple-500/10',
+    },
+    installed_config: {
+      label: 'Installed Vault',
+      badgeClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10',
+    },
+    first_launch: {
+      label: 'Installed Vault (First Launch)',
+      badgeClass: 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10',
+    },
+    legacy_documents: {
+      label: 'Legacy Documents Vault',
+      badgeClass: 'text-blue-600 dark:text-blue-400 bg-blue-500/10',
+    },
+    env_override: {
+      label: 'Environment Override',
+      badgeClass: 'text-amber-600 dark:text-amber-400 bg-amber-500/10',
+    },
+  };
+
+  let vaultModeInfo = $derived(
+    VAULT_MODE_LABELS[appState.vaultMode] || VAULT_MODE_LABELS.first_launch,
+  );
 
   const categories: { id: SettingsCategory; label: string; icon: any }[] = [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
@@ -659,16 +734,22 @@
 
               <!-- Vault Location Card -->
               <div class="p-4 rounded-xl border space-y-2.5" style="border-color: var(--border-subtle); background-color: var(--bg-input);">
-                <div class="flex items-center justify-between">
-                  <div class="font-semibold flex items-center gap-1.5 text-xs" style="color: var(--text-primary);">
-                    <Folder size={14} style="color: var(--accent);" />
+                <div class="flex items-center justify-between gap-2">
+                  <div class="font-semibold flex items-center gap-2 text-xs min-w-0" style="color: var(--text-primary);">
+                    <Folder size={14} style="color: var(--accent);" class="shrink-0" />
                     <span>Local Vault Directory</span>
+                    <span
+                      data-testid="vault-mode-badge"
+                      class="px-2 py-0.5 rounded text-[10px] font-medium shrink-0 {vaultModeInfo.badgeClass}"
+                    >
+                      {vaultModeInfo.label}
+                    </span>
                   </div>
                   <button
                     type="button"
                     onclick={copyVaultPath}
                     disabled={!appState.vaultPath}
-                    class="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    class="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg border hover:bg-black/5 dark:hover:bg-white/10 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
                     style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);"
                     title={appState.vaultPath ? 'Copy Vault Path' : 'Vault path unavailable'}
                   >
@@ -682,8 +763,22 @@
                 >
                   {appState.vaultPath || 'Unavailable (local vault not connected)'}
                 </div>
+                {#if appState.vaultConfigPath}
+                  <p class="text-[11px] font-mono break-all" style="color: var(--text-tertiary);">
+                    Config pointer: {appState.vaultConfigPath}
+                  </p>
+                {/if}
+                {#if appState.vaultRuntimeCachePath}
+                  <p
+                    data-testid="portable-runtime-cache-path"
+                    class="text-[11px] font-mono break-all"
+                    style="color: var(--text-tertiary);"
+                  >
+                    WebView2 cache: {appState.vaultRuntimeCachePath}
+                  </p>
+                {/if}
                 <p class="text-[11px]" style="color: var(--text-tertiary);">
-                  Your vault is stored locally. You can open, back up, or sync this directory with Git, Dropbox, or OneDrive.
+                  Your vault is stored on your local drive alongside a SQLite WAL index. For backups, copy a snapshot when Notebox is closed rather than syncing a live SQLite database directly.
                 </p>
               </div>
 
@@ -745,6 +840,78 @@
                   </div>
                 </div>
               </div>
+
+              {#if appState.vaultMode === 'legacy_documents'}
+                <div
+                  data-testid="legacy-migration-card"
+                  class="p-4 rounded-xl border space-y-2.5"
+                  style="border-color: var(--border-subtle); background-color: var(--bg-input);"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold text-xs" style="color: var(--text-primary);">Migrate Legacy Vault to Installed Storage</span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-medium text-blue-600 dark:text-blue-400 bg-blue-500/10">
+                      Non-Destructive Copy
+                    </span>
+                  </div>
+                  <p class="text-[11px] leading-relaxed" style="color: var(--text-secondary);">
+                    Your vault is currently running from a legacy folder. Notebox can verify and copy all notes, images, and SQLite indexes into installed storage while keeping your original folder untouched.
+                  </p>
+                  {#if preflightReport}
+                    <div class="p-2.5 rounded-lg border text-[11px] font-mono space-y-1" style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-secondary);">
+                      <div>Target: {preflightReport.destination_path}</div>
+                      <div>Files: {preflightReport.file_count} | Locked notes: {preflightReport.locked_note_count}</div>
+                      {#if preflightReport.blocking_error}
+                        <div class="text-red-500 font-sans font-medium">{preflightReport.blocking_error.message}</div>
+                      {/if}
+                    </div>
+                  {/if}
+                  <div class="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      data-testid="migration-preflight-btn"
+                      disabled={isCheckingPreflight || appState.isMigratingVault}
+                      onclick={checkMigrationPreflight}
+                      class="px-3 py-1.5 rounded-lg border text-[11px] font-medium cursor-pointer transition disabled:opacity-50"
+                      style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-primary);"
+                    >
+                      {isCheckingPreflight ? 'Checking...' : 'Check Readiness'}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="migration-run-btn"
+                      disabled={appState.isMigratingVault || preflightReport?.can_migrate === false}
+                      onclick={confirmAndRunMigration}
+                      class="px-3.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition disabled:opacity-50"
+                      style="background-color: var(--accent); color: var(--accent-contrast, #ffffff);"
+                    >
+                      {appState.isMigratingVault ? 'Migrating...' : 'Migrate Vault'}
+                    </button>
+                  </div>
+                </div>
+              {:else if appState.vaultMode === 'installed_config' && appState.previousVaultPath}
+                <div
+                  data-testid="migration-rollback-card"
+                  class="p-4 rounded-xl border space-y-2"
+                  style="border-color: var(--border-subtle); background-color: var(--bg-input);"
+                >
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-semibold text-xs" style="color: var(--text-primary);">Preserved Legacy Vault Backup</span>
+                    <button
+                      type="button"
+                      data-testid="migration-rollback-btn"
+                      disabled={appState.isMigratingVault}
+                      onclick={confirmAndRollbackMigration}
+                      class="px-3 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition disabled:opacity-50"
+                      style="background-color: var(--bg-modal); border-color: var(--border-subtle); color: var(--text-primary);"
+                    >
+                      {appState.isMigratingVault ? 'Rolling back...' : 'Roll Back to Previous'}
+                    </button>
+                  </div>
+                  <p class="text-[11px] font-mono break-all" style="color: var(--text-tertiary);">
+                    Source preserved at: {appState.previousVaultPath}
+                  </p>
+                </div>
+              {/if}
             </div>
 
           <!-- 5. SHORTCUTS CATEGORY -->

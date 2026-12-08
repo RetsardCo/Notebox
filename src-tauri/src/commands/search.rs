@@ -13,7 +13,8 @@ pub fn search_notes(
         return Ok(Vec::new());
     }
 
-    let conn = state.db.lock();
+    let db = state.require_db()?;
+    let conn = db.try_lock()?;
 
     // First try FTS5 query
     let fts_query = format!("\"{}\"*", clean_query.replace('"', "\"\""));

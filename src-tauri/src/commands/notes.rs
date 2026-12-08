@@ -1,16 +1,54 @@
 use crate::commands::crypto;
 use crate::db::Database;
 use crate::models::{NoteDetail, NoteSummary};
+use crate::vault::lock::VaultLock;
+use crate::vault::VaultStatusPayload;
 use chrono::Local;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::State;
 use uuid::Uuid;
 
 pub struct AppState {
-    pub db: Arc<Database>,
+    pub db: RwLock<Option<Arc<Database>>>,
     pub unlocked_keys: Arc<Mutex<HashMap<String, String>>>,
+    pub vault_status: RwLock<VaultStatusPayload>,
+    pub vault_lock: Mutex<Option<VaultLock>>,
+}
+
+impl AppState {
+    pub fn from_startup(
+        db: Option<Arc<Database>>,
+        status: VaultStatusPayload,
+        lock: Option<VaultLock>,
+    ) -> Self {
+        Self {
+            db: RwLock::new(db),
+            unlocked_keys: Arc::new(Mutex::new(HashMap::new())),
+            vault_status: RwLock::new(status),
+            vault_lock: Mutex::new(lock),
+        }
+    }
+
+    pub fn get_db(&self) -> Option<Arc<Database>> {
+        self.db.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn require_db(&self) -> Result<Arc<Database>, String> {
+        if let Some(db) = self.get_db() {
+            return Ok(db);
+        }
+        let status = self.get_vault_status();
+        if let Some(diag) = status.diagnostic {
+            return Err(format!("{}: {}", diag.title, diag.message));
+        }
+        Err("Vault database is not connected".to_string())
+    }
+
+    pub fn get_vault_status(&self) -> VaultStatusPayload {
+        self.vault_status.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
 }
 
 fn lock_keys<'a>(
@@ -186,7 +224,15 @@ pub fn create_note_core(
         format!("{}.md", id)
     };
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
 
     fs::write(&full_path, &initial_content)
         .map_err(|e| format!("Failed to write note file: {}", e))?;
@@ -245,7 +291,8 @@ pub fn create_note(
     title: Option<String>,
     content: Option<String>,
 ) -> Result<NoteSummary, String> {
-    create_note_core(&state.db, folder_id, title, content)
+    let db = state.require_db()?;
+    create_note_core(&db, folder_id, title, content)
 }
 
 pub fn read_note_core(
@@ -315,7 +362,15 @@ pub fn read_note_core(
         )
     };
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
     let (content, visible_tags) = if locked {
         let maybe_password = {
             let keys = lock_keys(unlocked_keys)?;
@@ -360,7 +415,7 @@ pub fn read_note_core(
 
 #[tauri::command]
 pub async fn read_note(state: State<'_, AppState>, id: String) -> Result<NoteDetail, String> {
-    let db = Arc::clone(&state.db);
+    let db = state.require_db()?;
     let unlocked_keys = Arc::clone(&state.unlocked_keys);
     tauri::async_runtime::spawn_blocking(move || read_note_core(&db, &unlocked_keys, id))
         .await
@@ -390,7 +445,15 @@ pub fn save_note_core(
         )
         .map_err(|e| format!("Note not found: {}", e))?;
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
 
     // If locked, verify that the session has unlocked it and avoid persisting plaintext preview/FTS
     if locked {
@@ -478,7 +541,8 @@ pub fn save_note(
     content: String,
     title: Option<String>,
 ) -> Result<NoteSummary, String> {
-    save_note_core(&state.db, &state.unlocked_keys, id, content, title)
+    let db = state.require_db()?;
+    save_note_core(&db, &state.unlocked_keys, id, content, title)
 }
 
 pub fn delete_note_core(
@@ -524,7 +588,8 @@ pub fn delete_note_core(
 
 #[tauri::command]
 pub fn delete_note(state: State<'_, AppState>, id: String, permanent: bool) -> Result<(), String> {
-    delete_note_core(&state.db, &state.unlocked_keys, id, permanent)
+    let db = state.require_db()?;
+    delete_note_core(&db, &state.unlocked_keys, id, permanent)
 }
 
 pub fn restore_note_core(db: &Database, id: String) -> Result<(), String> {
@@ -563,7 +628,8 @@ pub fn restore_note_core(db: &Database, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn restore_note(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    restore_note_core(&state.db, id)
+    let db = state.require_db()?;
+    restore_note_core(&db, id)
 }
 
 pub fn move_note_core(db: &Database, id: String, folder_id: Option<String>) -> Result<(), String> {
@@ -612,12 +678,14 @@ pub fn move_note_core(db: &Database, id: String, folder_id: Option<String>) -> R
 
 #[tauri::command]
 pub fn move_note(state: State<'_, AppState>, id: String, folder_id: Option<String>) -> Result<(), String> {
-    move_note_core(&state.db, id, folder_id)
+    let db = state.require_db()?;
+    move_note_core(&db, id, folder_id)
 }
 
 #[tauri::command]
 pub fn pin_note(state: State<'_, AppState>, id: String, pinned: bool) -> Result<(), String> {
-    let conn = state.db.try_lock()?;
+    let db = state.require_db()?;
+    let conn = db.try_lock()?;
     conn.execute(
         "UPDATE notes SET pinned = ?1, updated_at = ?2 WHERE id = ?3",
         (pinned, Local::now().to_rfc3339(), &id),
@@ -644,7 +712,15 @@ pub fn lock_note_core(
         return Err("Note is already locked".to_string());
     }
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
     let raw_content = fs::read_to_string(&full_path)
         .map_err(|e| format!("Failed to read note file for locking: {}", e))?;
     let encrypted = crypto::encrypt_content(&raw_content, &password)?;
@@ -669,7 +745,8 @@ pub fn lock_note_core(
 
 #[tauri::command]
 pub fn lock_note(state: State<'_, AppState>, id: String, password: String) -> Result<(), String> {
-    lock_note_core(&state.db, &state.unlocked_keys, id, password)
+    let db = state.require_db()?;
+    lock_note_core(&db, &state.unlocked_keys, id, password)
 }
 
 pub fn unlock_note_core(
@@ -694,7 +771,15 @@ pub fn unlock_note_core(
         return Err("Note is not locked".to_string());
     }
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
     let encrypted_content = fs::read_to_string(&full_path).map_err(|e| e.to_string())?;
     let decrypted = crypto::decrypt_content(&encrypted_content, &password)?;
 
@@ -716,7 +801,8 @@ pub fn unlock_note_core(
 
 #[tauri::command]
 pub fn unlock_note(state: State<'_, AppState>, id: String, password: String) -> Result<NoteDetail, String> {
-    unlock_note_core(&state.db, &state.unlocked_keys, id, password)
+    let db = state.require_db()?;
+    unlock_note_core(&db, &state.unlocked_keys, id, password)
 }
 
 pub fn relock_note_core(
@@ -757,7 +843,15 @@ pub fn remove_note_lock_core(
         return Err("Note is not locked".to_string());
     }
 
-    let full_path = db.get_vault_path().join(&rel_file_path);
+    let vault_root = db.get_vault_path();
+    if crate::vault::win32::is_drive_or_share_unavailable(&vault_root) {
+        return Err(
+            "Vault storage media is unavailable or disconnected. Unsaved edits remain in the editor."
+                .to_string(),
+        );
+    }
+
+    let full_path = vault_root.join(&rel_file_path);
     let encrypted_content = fs::read_to_string(&full_path).map_err(|e| e.to_string())?;
     let decrypted = crypto::decrypt_content(&encrypted_content, &password)?;
     fs::write(&full_path, &decrypted).map_err(|e| e.to_string())?;
@@ -788,7 +882,8 @@ pub fn remove_note_lock_core(
 
 #[tauri::command]
 pub fn remove_note_lock(state: State<'_, AppState>, id: String, password: String) -> Result<(), String> {
-    remove_note_lock_core(&state.db, &state.unlocked_keys, id, password)
+    let db = state.require_db()?;
+    remove_note_lock_core(&db, &state.unlocked_keys, id, password)
 }
 
 pub fn duplicate_note_core(
@@ -809,7 +904,8 @@ pub fn duplicate_note_core(
 
 #[tauri::command]
 pub fn duplicate_note(state: State<'_, AppState>, id: String) -> Result<NoteSummary, String> {
-    duplicate_note_core(&state.db, &state.unlocked_keys, id)
+    let db = state.require_db()?;
+    duplicate_note_core(&db, &state.unlocked_keys, id)
 }
 
 pub fn get_notes_core_with_keys(
@@ -959,7 +1055,7 @@ pub async fn get_notes(
     filter_type: Option<String>,
     sort_by: Option<String>,
 ) -> Result<Vec<NoteSummary>, String> {
-    let db = Arc::clone(&state.db);
+    let db = state.require_db()?;
     let unlocked_keys = Arc::clone(&state.unlocked_keys);
     tauri::async_runtime::spawn_blocking(move || {
         get_notes_core_with_keys(&db, Some(&unlocked_keys), folder_id, tag, filter_type, sort_by)
@@ -1006,7 +1102,8 @@ pub fn empty_trash_core(
 
 #[tauri::command]
 pub fn empty_trash(state: State<'_, AppState>) -> Result<u32, String> {
-    empty_trash_core(&state.db, &state.unlocked_keys)
+    let db = state.require_db()?;
+    empty_trash_core(&db, &state.unlocked_keys)
 }
 
 pub fn export_note_core(
@@ -1047,5 +1144,6 @@ pub fn export_note_core(
 
 #[tauri::command]
 pub fn export_note(state: State<'_, AppState>, id: String, format: String) -> Result<String, String> {
-    export_note_core(&state.db, &state.unlocked_keys, id, format)
+    let db = state.require_db()?;
+    export_note_core(&db, &state.unlocked_keys, id, format)
 }

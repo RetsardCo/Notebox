@@ -13,6 +13,10 @@ pub struct Database {
 
 impl Database {
     pub fn new(vault_path: PathBuf) -> Result<Self, String> {
+        Self::open_with_options(vault_path, true)
+    }
+
+    pub fn open_with_options(vault_path: PathBuf, allow_seed_defaults: bool) -> Result<Self, String> {
         let notebox_dir = vault_path.join(".notebox");
         let legacy_noteflow_dir = vault_path.join(".noteflow");
         let legacy_vellum_dir = vault_path.join(".vellum");
@@ -30,11 +34,14 @@ impl Database {
         // Migrate from legacy noteflow.db or vellum.db if notebox.db does not exist yet
         if !db_path.exists() {
             if legacy_db_path.exists() {
-                let _ = fs::copy(&legacy_db_path, &db_path);
+                fs::copy(&legacy_db_path, &db_path)
+                    .map_err(|e| format!("Failed to migrate legacy noteflow.db: {}", e))?;
             } else if legacy_vellum_db_path.exists() {
-                let _ = fs::copy(&legacy_vellum_db_path, &db_path);
+                fs::copy(&legacy_vellum_db_path, &db_path)
+                    .map_err(|e| format!("Failed to migrate legacy vellum.db: {}", e))?;
             } else if fallback_db_in_new_dir.exists() {
-                let _ = fs::copy(&fallback_db_in_new_dir, &db_path);
+                fs::copy(&fallback_db_in_new_dir, &db_path)
+                    .map_err(|e| format!("Failed to copy fallback noteflow.db: {}", e))?;
             }
         }
 
@@ -51,6 +58,15 @@ impl Database {
         }
 
         let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open SQLite database: {}", e))?;
+
+        if !allow_seed_defaults {
+            let qc: String = conn
+                .query_row("PRAGMA quick_check", [], |r| r.get(0))
+                .map_err(|e| format!("SQLite quick_check failed (corrupted database): {}", e))?;
+            if !qc.eq_ignore_ascii_case("ok") {
+                return Err(format!("Corrupted SQLite database: {}", qc));
+            }
+        }
 
         // Enable foreign keys and WAL mode for optimal performance and concurrency
         conn.execute_batch(
@@ -93,8 +109,16 @@ impl Database {
             vault_path,
         };
 
-        db.seed_defaults()?;
+        if allow_seed_defaults {
+            db.seed_defaults()?;
+        }
         Ok(db)
+    }
+
+    pub fn checkpoint_wal_truncate(&self) {
+        if let Ok(conn) = self.try_lock() {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
     }
 
     pub fn purge_old_trash(&self) -> u32 {
@@ -373,71 +397,16 @@ Checklists let you track tasks, action items, and todos seamlessly:
 }
 
 pub fn resolve_vault_path_with_override(env_override: Option<&str>) -> PathBuf {
-    if let Some(val) = env_override {
-        let trimmed = val.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
+    let env = crate::vault::resolver::VaultEnvironment {
+        env_vault_override: env_override.map(|s| s.to_string()),
+        ..crate::vault::resolver::VaultEnvironment::from_system()
+    };
+    match crate::vault::resolver::resolve_startup_vault(&env) {
+        crate::vault::resolver::ResolvedVaultStartup::Ready { vault_path, .. } => vault_path,
+        crate::vault::resolver::ResolvedVaultStartup::Blocked { status } => {
+            PathBuf::from(status.vault_path)
         }
     }
-
-    let docs_notebox = dirs::document_dir().map(|d| d.join("Notebox"));
-    let docs_noteflow = dirs::document_dir().map(|d| d.join("NoteFlow"));
-    let docs_vellum = dirs::document_dir().map(|d| d.join("Vellum"));
-
-    if let Some(ref nb) = docs_notebox {
-        if nb.exists() {
-            return nb.clone();
-        }
-    }
-    if let Some(ref nf) = docs_noteflow {
-        if nf.exists() {
-            if let Some(ref nb) = docs_notebox {
-                let _ = fs::rename(nf, nb);
-                if nb.exists() {
-                    return nb.clone();
-                }
-            }
-            return nf.clone();
-        }
-    }
-    if let Some(ref vl) = docs_vellum {
-        if vl.exists() {
-            if let Some(ref nb) = docs_notebox {
-                let _ = fs::rename(vl, nb);
-                if nb.exists() {
-                    return nb.clone();
-                }
-            }
-            return vl.clone();
-        }
-    }
-    if let Some(nb) = docs_notebox {
-        return nb;
-    }
-    if let Some(home) = dirs::home_dir() {
-        let home_nb = home.join("Notebox");
-        let home_nf = home.join("NoteFlow");
-        let home_vl = home.join("Vellum");
-        if home_nb.exists() {
-            return home_nb;
-        }
-        if home_nf.exists() {
-            let _ = fs::rename(&home_nf, &home_nb);
-            if home_nb.exists() {
-                return home_nb;
-            }
-            return home_nf;
-        }
-        if home_vl.exists() {
-            let _ = fs::rename(&home_vl, &home_nb);
-            if home_nb.exists() {
-                return home_nb;
-            }
-            return home_vl;
-        }
-        return home_nb;
-    }
-    PathBuf::from("Notebox")
 }
 
 pub fn default_vault_path() -> PathBuf {

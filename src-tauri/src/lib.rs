@@ -1,9 +1,9 @@
 pub mod commands;
 pub mod db;
 pub mod models;
+pub mod vault;
 
 use commands::notes::AppState;
-use db::{default_vault_path, Database};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::window::Color;
 use tauri::{Emitter, Manager, WindowEvent};
+use vault::resolver::{open_startup_vault, VaultEnvironment};
 
 const DEFAULT_CLOSE_TIMEOUT_MS: u64 = 2000;
 const MIN_CLOSE_TIMEOUT_MS: u64 = 100;
@@ -62,6 +63,7 @@ pub fn read_saved_theme_bg_color(vault_dir: &Path) -> Color {
     let candidates = [
         vault_dir.join(".notebox").join("session.json"),
         vault_dir.join(".noteflow").join("session.json"),
+        vault_dir.join(".vellum").join("session.json"),
     ];
     for path in candidates {
         if let Ok(raw) = std::fs::read_to_string(&path) {
@@ -213,7 +215,11 @@ mod lifecycle_commands {
     pub fn confirm_window_close(
         window: tauri::Window,
         state: State<'_, Arc<CloseLifecycleState>>,
+        app_state: State<'_, crate::commands::notes::AppState>,
     ) -> Result<(), String> {
+        if let Some(db) = app_state.get_db() {
+            db.checkpoint_wal_truncate();
+        }
         state.confirm_close();
         window.close().map_err(|e| e.to_string())
     }
@@ -226,14 +232,16 @@ mod lifecycle_commands {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let vault_dir = default_vault_path();
-    let startup_bg_color = read_saved_theme_bg_color(&vault_dir);
-    let database = Arc::new(Database::new(vault_dir).expect("Failed to initialize Notebox database"));
-    let maintenance_db = Arc::clone(&database);
-    let state = AppState {
-        db: database,
-        unlocked_keys: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+    let portable_layout = vault::portable::bootstrap_portable_for_process();
+    let (database, vault_status, vault_lock) =
+        open_startup_vault(&VaultEnvironment::from_system_with_portable(portable_layout.as_ref()));
+    let startup_bg_color = if vault_status.vault_path.trim().is_empty() {
+        resolve_theme_bg_color(None)
+    } else {
+        read_saved_theme_bg_color(Path::new(&vault_status.vault_path))
     };
+    let maintenance_db = database.clone();
+    let state = AppState::from_startup(database, vault_status, vault_lock);
     let close_lifecycle = Arc::new(CloseLifecycleState::new());
     let event_close_lifecycle = Arc::clone(&close_lifecycle);
     let startup_window_state = Arc::new(StartupWindowState::new());
@@ -261,11 +269,13 @@ pub fn run() {
             }
 
             // Defer non-critical disk maintenance off the pre-window startup path.
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(DEFERRED_MAINTENANCE_DELAY_MS));
-                let _ = maintenance_db.purge_old_trash();
-                let _ = maintenance_db.sync_checklist_flags_if_needed();
-            });
+            if let Some(maint_db) = maintenance_db {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(DEFERRED_MAINTENANCE_DELAY_MS));
+                    let _ = maint_db.purge_old_trash();
+                    let _ = maint_db.sync_checklist_flags_if_needed();
+                });
+            }
 
             Ok(())
         })
@@ -344,6 +354,12 @@ pub fn run() {
             commands::session::get_session,
             commands::session::save_session,
             commands::session::get_vault_path,
+            commands::session::get_vault_status,
+            commands::session::retry_vault_connection,
+            commands::session::recover_vault_migration,
+            commands::session::get_migration_preflight,
+            commands::session::run_vault_migration,
+            commands::session::rollback_vault_migration,
             // Window Startup & Close Lifecycle
             lifecycle_commands::show_main_window,
             lifecycle_commands::ack_close_flush,

@@ -72,7 +72,8 @@ pub fn get_folders_core(db: &Database) -> Result<Vec<Folder>, String> {
 
 #[tauri::command]
 pub fn get_folders(state: State<'_, AppState>) -> Result<Vec<Folder>, String> {
-    get_folders_core(&state.db)
+    let db = state.require_db()?;
+    get_folders_core(&db)
 }
 
 pub fn create_folder_core(
@@ -124,7 +125,8 @@ pub fn create_folder(
     parent_id: Option<String>,
     icon: Option<String>,
 ) -> Result<Folder, String> {
-    create_folder_core(&state.db, name, parent_id, icon)
+    let db = state.require_db()?;
+    create_folder_core(&db, name, parent_id, icon)
 }
 
 pub fn rename_folder_core(db: &Database, id: String, name: String) -> Result<(), String> {
@@ -196,7 +198,8 @@ pub fn rename_folder_core(db: &Database, id: String, name: String) -> Result<(),
 
 #[tauri::command]
 pub fn rename_folder(state: State<'_, AppState>, id: String, name: String) -> Result<(), String> {
-    rename_folder_core(&state.db, id, name)
+    let db = state.require_db()?;
+    rename_folder_core(&db, id, name)
 }
 
 pub fn delete_folder_core(db: &Database, id: String) -> Result<(), String> {
@@ -276,12 +279,14 @@ pub fn delete_folder_core(db: &Database, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    delete_folder_core(&state.db, id)
+    let db = state.require_db()?;
+    delete_folder_core(&db, id)
 }
 
 #[tauri::command]
 pub fn get_smart_folders(state: State<'_, AppState>) -> Result<Vec<SmartFolder>, String> {
-    let conn = state.db.try_lock()?;
+    let db = state.require_db()?;
+    let conn = db.try_lock()?;
     let mut stmt = conn.prepare(
         "SELECT id, name, filter_type, filter_json, icon FROM smart_folders",
     ).map_err(|e| e.to_string())?;
@@ -311,9 +316,10 @@ pub fn create_smart_folder(
     filter_json: String,
     icon: Option<String>,
 ) -> Result<SmartFolder, String> {
+    let db = state.require_db()?;
     let id = Uuid::new_v4().to_string();
     let icon_str = icon.unwrap_or_else(|| "🔍".to_string());
-    let conn = state.db.try_lock()?;
+    let conn = db.try_lock()?;
 
     conn.execute(
         "INSERT INTO smart_folders (id, name, filter_type, filter_json, icon) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -331,7 +337,8 @@ pub fn create_smart_folder(
 
 #[tauri::command]
 pub fn delete_smart_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    let conn = state.db.try_lock()?;
+    let db = state.require_db()?;
+    let conn = db.try_lock()?;
     conn.execute("DELETE FROM smart_folders WHERE id = ?1", [&id])
         .map_err(|e| e.to_string())?;
     Ok(())

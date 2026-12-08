@@ -266,7 +266,8 @@ pub fn get_tags_core(db: &Database) -> Result<Vec<Tag>, String> {
 
 #[tauri::command]
 pub fn get_tags(state: State<'_, AppState>) -> Result<Vec<Tag>, String> {
-    get_tags_core_with_keys(&state.db, Some(&state.unlocked_keys))
+    let db = state.require_db()?;
+    get_tags_core_with_keys(&db, Some(&state.unlocked_keys))
 }
 
 pub fn create_tag_core(db: &Database, name: String, color: Option<String>) -> Result<Tag, String> {
@@ -305,7 +306,8 @@ pub fn create_tag_core(db: &Database, name: String, color: Option<String>) -> Re
 
 #[tauri::command]
 pub fn create_tag(state: State<'_, AppState>, name: String, color: Option<String>) -> Result<Tag, String> {
-    create_tag_core(&state.db, name, color)
+    let db = state.require_db()?;
+    create_tag_core(&db, name, color)
 }
 
 pub fn delete_tag_core(db: &Database, id: String) -> Result<(), String> {
@@ -326,7 +328,8 @@ pub fn delete_tag_core(db: &Database, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn delete_tag(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    delete_tag_core(&state.db, id)
+    let db = state.require_db()?;
+    delete_tag_core(&db, id)
 }
 
 pub fn update_tag_core_with_keys(
@@ -423,5 +426,6 @@ pub fn update_tag(
     name: Option<String>,
     color: Option<String>,
 ) -> Result<Tag, String> {
-    update_tag_core_with_keys(&state.db, Some(&state.unlocked_keys), id, name, color)
+    let db = state.require_db()?;
+    update_tag_core_with_keys(&db, Some(&state.unlocked_keys), id, name, color)
 }
